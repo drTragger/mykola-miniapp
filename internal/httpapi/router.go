@@ -63,9 +63,12 @@ func NewRouter(cfg config.Config, authSvc *auth.Service, pushSvc *push.Service, 
 	registerAuthRoutes(mux, authSvc)
 	registerPushRoutes(apiMux, pushSvc)
 	registerInboxRoutes(apiMux, pushSvc)
-	mux.Handle("POST /api/hooks/ups", upsHook(hookToken, func(ctx context.Context, m push.Message) error {
+	// These may announce an imminent shutdown, so wait for the push to leave the host.
+	watchdogs := textHook(hookToken, func(ctx context.Context, m push.Message) error {
 		return pushSvc.BroadcastWait(ctx, m, 4*time.Second)
-	}))
+	})
+	mux.Handle("POST /api/hooks/ups", watchdogs)
+	mux.Handle("POST /api/hooks/system", watchdogs)
 	mux.Handle("POST /api/hooks/{source}", hooksHandler(hookToken, pushSvc.Broadcast))
 	mux.Handle("/assets/", fileServer)
 

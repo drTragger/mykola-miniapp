@@ -36,6 +36,7 @@ func TestHooks(t *testing.T) {
 		{"ignored", "sonarr", "Bearer secret", `{"eventType":"Grab"}`, 200, ""},
 		{"request", "jellyseerr", "Bearer secret", `{"notification_type":"MEDIA_PENDING","subject":"Dune (2021)","media":{},"request":{"requestedBy_username":"guest"},"issue":null,"extra":[]}`, 200, "Dune (2021)\nЗапит від: guest"},
 		{"app update", "sonarr", "Bearer secret", `{"eventType":"ApplicationUpdate","message":"Updated to 4.1"}`, 200, "Updated to 4.1"},
+		{"prowlarr", "prowlarr", "Bearer secret", `{"eventType":"Health","message":"Indexers unavailable"}`, 200, "Indexers unavailable"},
 		{"issue", "jellyseerr", "Bearer secret", `{"notification_type":"ISSUE_CREATED","subject":"Dune","message":"No sound","issue":{"issue_type":"AUDIO"}}`, 200, "Dune\nNo sound"},
 		{"comment", "jellyseerr", "Bearer secret", `{"notification_type":"ISSUE_COMMENT","subject":"Dune","comment":{"comment_message":"fixed?","commentedBy_username":"guest"}}`, 200, "Dune\nguest: fixed?"},
 		{"available is left to arr", "jellyseerr", "Bearer secret", `{"notification_type":"MEDIA_AVAILABLE","subject":"Dune"}`, 200, ""},
@@ -60,13 +61,14 @@ func TestHooks(t *testing.T) {
 	}
 }
 
-func TestUPSHook(t *testing.T) {
+func TestTextHook(t *testing.T) {
 	var got push.Message
-	h := upsHook("secret", func(_ context.Context, m push.Message) error { got = m; return nil })
+	h := textHook("secret", func(_ context.Context, m push.Message) error { got = m; return nil })
 	for text, want := range map[string]push.Message{
 		"🔋 *Перехід на батарею*: 98% • 5 год":                     {Title: "🔋 Перехід на батарею", Body: "98% • 5 год"},
 		"⚠️ *UPS не відповідає по I2C*. Можливо завис контролер.": {Title: "⚠️ UPS не відповідає по I2C", Body: "Можливо завис контролер."},
-		"plain": {Title: "UPS", Body: "plain"},
+		"plain": {Title: "Mykola", Body: "plain"},
+		"🚨 *mykola-1*: температура CPU: *85°C*": {Title: "🚨 mykola-1", Body: "температура CPU: 85°C"},
 	} {
 		for auth, code := range map[string]int{"Bearer secret": 200, "": 401} {
 			got = push.Message{}

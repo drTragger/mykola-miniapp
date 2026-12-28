@@ -62,7 +62,7 @@ func hooksHandler(token string, notify func(context.Context, push.Message) error
 		source := r.PathValue("source")
 		var parse func(*json.Decoder) (push.Message, bool, error)
 		switch source {
-		case "sonarr", "radarr":
+		case "sonarr", "radarr", "prowlarr":
 			parse = func(d *json.Decoder) (push.Message, bool, error) {
 				var e arrEvent
 				err := d.Decode(&e)
@@ -100,8 +100,8 @@ func hooksHandler(token string, notify func(context.Context, push.Message) error
 	}
 }
 
-// upsHook accepts the text the UPS watcher also sends to Telegram: "⚠️ *Title*: details".
-func upsHook(token string, notify func(context.Context, push.Message) error) http.HandlerFunc {
+// textHook accepts the text host watchdogs (UPS, disk, temperature) also send to Telegram: "⚠️ *Title*: details".
+func textHook(token string, notify func(context.Context, push.Message) error) http.HandlerFunc {
 	authorized := bearerCheck(token)
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -115,10 +115,10 @@ func upsHook(token string, notify func(context.Context, push.Message) error) htt
 			writeJSON(w, http.StatusBadRequest, apiError{"text is required"})
 			return
 		}
-		msg := upsMessage(text)
+		msg := textMessage(text)
 		msg.URL = "/?tab=notifications"
 		if err := notify(context.Background(), msg); err != nil {
-			log.Printf("hook ups: %v", err)
+			log.Printf("hook text: %v", err)
 			writeJSON(w, http.StatusInternalServerError, apiError{"push failed"})
 			return
 		}
@@ -126,12 +126,12 @@ func upsHook(token string, notify func(context.Context, push.Message) error) htt
 	}
 }
 
-func upsMessage(text string) push.Message {
+func textMessage(text string) push.Message {
 	parts := strings.SplitN(text, "*", 3)
 	if len(parts) != 3 {
-		return push.Message{Title: "UPS", Body: text}
+		return push.Message{Title: "Mykola", Body: text}
 	}
-	return push.Message{Title: parts[0] + parts[1], Body: strings.TrimLeft(parts[2], ":. ")}
+	return push.Message{Title: parts[0] + parts[1], Body: strings.TrimLeft(strings.ReplaceAll(parts[2], "*", ""), ":. ")}
 }
 
 func bearerCheck(token string) func(*http.Request) bool {
@@ -143,7 +143,7 @@ func bearerCheck(token string) func(*http.Request) bool {
 }
 
 func arrMessage(source string, e arrEvent) (push.Message, bool) {
-	app := map[string]string{"sonarr": "Sonarr", "radarr": "Radarr"}[source]
+	app := map[string]string{"sonarr": "Sonarr", "radarr": "Radarr", "prowlarr": "Prowlarr"}[source]
 
 	switch e.EventType {
 	case "Test":
