@@ -1,5 +1,5 @@
 [Unit]
-Description=Read every file on /data to find damaged ones (start by hand)
+Description=Read every file on /data to find damaged ones
 RequiresMountsFor=/data
 
 [Service]

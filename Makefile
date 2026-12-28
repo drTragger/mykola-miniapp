@@ -82,5 +82,5 @@ server-install: server-check
 	sudo udevadm trigger --action=change --subsystem-match=scsi_disk
 	sudo install -o root -g root -m 644 server/systemd/* /etc/systemd/system/
 	sudo systemctl daemon-reload
-	sudo systemctl enable --now mykola-hoststats.timer mykola-diskwatch.timer
+	sudo systemctl enable --now mykola-hoststats.timer mykola-diskwatch.timer mykola-diskscan.timer
 	sudo systemctl restart mykola-upswatch

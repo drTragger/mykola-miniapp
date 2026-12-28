@@ -20,7 +20,7 @@ UUID дисків у `mykola-datawatch.sh` і `mykola-backup` прив'язан�
 make server-install
 ```
 
-Команда оновлює скрипти, служби systemd (разом із `mykola-miniapp.service`) і правило polkit, вмикає `mykola-hoststats.timer` і `mykola-diskwatch.timer` та перезапускає `mykola-upswatch`. Файлів нижче вона не чіпає. Зміни у службі miniapp почнуть діяти після `make restart`.
+Команда оновлює скрипти, служби systemd (разом із `mykola-miniapp.service`) і правило polkit, вмикає `mykola-hoststats.timer`, `mykola-diskwatch.timer` і `mykola-diskscan.timer` та перезапускає `mykola-upswatch`. Файлів нижче вона не чіпає. Зміни у службі miniapp почнуть діяти після `make restart`.
 
 Правило `polkit/50-mykola-power.rules` дозволяє користувачу `mykola` вимикати й перезавантажувати сервер без sudo. Служба miniapp пише лише у `storage/` і не може використати sudo.
 
@@ -32,7 +32,7 @@ make server-install
 sudo systemctl start --no-block mykola-diskscan
 ```
 
-Читає кожен файл і нічого не змінює. Триває кілька годин, результат приходить сповіщенням.
+Запускається сама 15 числа о 04:00, командою вище — будь-коли. Читає кожен файл і нічого не змінює. Триває кілька годин, результат приходить сповіщенням.
 
 ## Файли, яких немає в git
 
@@ -49,5 +49,5 @@ sudo systemctl start --no-block mykola-diskscan
 На новому сервері після встановлення увімкни служби:
 
 ```bash
-sudo systemctl enable --now mykola-upswatch mykola-ups-powercut mykola-tempwatch.timer mykola-datawatch.timer mykola-hoststats.timer mykola-diskwatch.timer mykola-backup.timer mykola-miniapp
+sudo systemctl enable --now mykola-upswatch mykola-ups-powercut mykola-tempwatch.timer mykola-datawatch.timer mykola-hoststats.timer mykola-diskwatch.timer mykola-diskscan.timer mykola-backup.timer mykola-miniapp
 ```
