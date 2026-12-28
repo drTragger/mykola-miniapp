@@ -1,0 +1,3 @@
+# The JMicron JMS567 USB adapter of /data passes TRIM on, but the kernel does not enable it by itself.
+# Tested on this adapter: trimmed blocks read back as zeros, neighbouring data stays intact.
+ACTION=="add|change", SUBSYSTEM=="scsi_disk", ATTRS{idVendor}=="152d", ATTRS{idProduct}=="0562", ATTR{provisioning_mode}="unmap"

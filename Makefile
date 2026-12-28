@@ -77,6 +77,9 @@ server-install: server-check
 	sudo install -o root -g root -m 755 server/scripts/*.sh /usr/local/bin/
 	sudo install -o root -g root -m 700 server/scripts/mykola-backup server/scripts/mykola-diskwatch /usr/local/sbin/
 	sudo install -o root -g root -m 644 server/polkit/*.rules /etc/polkit-1/rules.d/
+	sudo install -o root -g root -m 644 server/udev/*.rules /etc/udev/rules.d/
+	sudo udevadm control --reload
+	sudo udevadm trigger --action=change --subsystem-match=scsi_disk
 	sudo install -o root -g root -m 644 server/systemd/* /etc/systemd/system/
 	sudo systemctl daemon-reload
 	sudo systemctl enable --now mykola-hoststats.timer mykola-diskwatch.timer
