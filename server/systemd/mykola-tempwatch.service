@@ -1,0 +1,6 @@
+[Unit]
+Description=CPU temperature guard
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mykola-tempwatch.sh

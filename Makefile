@@ -5,7 +5,7 @@ CMD_PATH=./cmd/mykola-miniapp
 SERVICE_NAME=mykola-miniapp
 FRONTEND_DIR=frontend
 
-.PHONY: help tidy fmt frontend-install frontend-build build run pull restart reload status logs deploy clean
+.PHONY: help tidy fmt frontend-install frontend-build build run pull restart reload status logs deploy clean server-install
 
 help:
 	@echo "make tidy             - go mod tidy"
@@ -21,6 +21,7 @@ help:
 	@echo "make logs             - tail service logs"
 	@echo "make deploy           - pull + tidy + build + restart + status"
 	@echo "make clean            - delete build artifacts"
+	@echo "make server-install   - install server scripts and systemd units"
 
 tidy:
 	go mod tidy
@@ -62,3 +63,11 @@ deploy: pull tidy build restart status
 clean:
 	rm -rf $(BUILD_DIR)
 	rm -rf internal/web/dist
+
+server-install:
+	for f in server/scripts/*; do bash -n $$f 2>/dev/null || python3 -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" $$f || exit 1; done
+	sudo install -o root -g root -m 755 server/scripts/*.sh /usr/local/bin/
+	sudo install -o root -g root -m 700 server/scripts/mykola-backup /usr/local/sbin/
+	sudo install -o root -g root -m 644 server/systemd/* /etc/systemd/system/
+	sudo systemctl daemon-reload
+	sudo systemctl restart mykola-upswatch

@@ -1,0 +1,10 @@
+[Unit]
+Description=Mykola nightly backup to /data and USB stick
+After=mykola-miniapp.service docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mykola-backup
+TimeoutStartSec=2h
+Nice=15
+IOSchedulingClass=idle

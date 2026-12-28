@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Nightly backup of configuration and databases to /data and a USB stick.
+
+/data gets a plain root-only archive, the stick a GPG-encrypted copy of it.
+Only the listed paths are copied: the backup can never include itself.
+Restore: see README.txt on the stick.
+"""
+import datetime, glob, hashlib, os, re, shutil, subprocess, sys, tempfile, urllib.parse, urllib.request
+
+DATA_MOUNT, DATA_UUID = "/data", "5229dbaf-2b52-46bb-a903-f0a7a02306d7"
+DEST = "/data/backups"
+USB_DEV, USB_MOUNT = "/dev/disk/by-uuid/EF6D-7623", "/mnt/mykola-usb"
+USB_DIR = "mykola-backup"
+PASS_FILE = "/etc/mykola-backup.pass"
+HOOK_URL, HOOK_HEADER = "http://127.0.0.1:8090/api/hooks/system", "/etc/mykola-pwa.header"
+KEEP_DAILY, KEEP_WEEKLY = 7, 4
+
+PATHS = """
+etc usr/local/bin usr/local/sbin var/spool/cron boot/firmware/config.txt boot/firmware/cmdline.txt
+opt/jellyseerr opt/homarr opt/mykola-hub opt/pihole
+var/lib/docker/volumes/homarr_homarr-config
+var/lib/sonarr var/lib/radarr var/lib/prowlarr var/lib/bazarr var/lib/jellyfin
+home/qbittorrent
+home/mykola/mykola-miniapp home/mykola/mykola-oled home/mykola/jarvis-quest-data
+home/mykola/.cloudflared home/mykola/.ssh home/mykola/.gitconfig home/mykola/.bashrc
+home/mykola/Modelfile-chat home/mykola/Modelfile-tech home/mykola/map_episodes.py
+""".split()
+
+# Matched against whole path components of "a/b/c" (shell wildcards allowed).
+EXCLUDE = """
+*/logs */log */MediaCover */UpdateLogs */node_modules */logs.db *.sock
+var/lib/jellyfin/metadata var/lib/jellyfin/transcodes home/mykola/mykola-miniapp/bin
+usr/local/bin/ollama etc/pihole/gravity*.db etc/pihole/pihole-FTL.db* etc/pihole/listsCache etc/pihole/config_backups
+""".split()
+
+NAME = re.compile(r"^mykola-(\d{4}-\d{2}-\d{2})_\d{6}\.tar\.zst(\.gpg)?$")
+problems = []
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def notify(title, body):
+    try:
+        with open(HOOK_HEADER) as f:
+            key, value = f.read().strip().split(": ", 1)
+        data = urllib.parse.urlencode({"text": f"⚠️ *{title}*: {body}"}).encode()
+        urllib.request.urlopen(urllib.request.Request(HOOK_URL, data=data, headers={key: value}), timeout=10).close()
+    except Exception as e:
+        log(f"push failed: {e}")
+
+
+def run(*cmd, ok=(0,), **kw):
+    r = subprocess.run(cmd, **kw)
+    if r.returncode not in ok:
+        raise RuntimeError(f"{cmd[0]} exited with {r.returncode}")
+    return r
+
+
+def excluded(rel):
+    import fnmatch
+    parts = rel.split("/")
+    return any(fnmatch.fnmatchcase("/".join(parts[:i]), p) for i in range(1, len(parts) + 1) for p in EXCLUDE)
+
+
+def sqlite_files():
+    for path in PATHS:
+        for root, dirs, files in os.walk("/" + path):
+            dirs[:] = [d for d in dirs if not excluded(os.path.join(root, d)[1:])]
+            for name in files:
+                full = os.path.join(root, name)
+                if not re.search(r"\.(db|db3|sqlite|sqlite3)$", name) or os.path.islink(full) or excluded(full[1:]):
+                    continue
+                with open(full, "rb") as f:
+                    if f.read(15) == b"SQLite format 3":
+                        yield full
+
+
+def snapshot_databases(stage):
+    """Copies live databases consistently, so no service has to stop."""
+    done = []
+    for src in sqlite_files():
+        dst = stage + src
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        run("sqlite3", "-readonly", src, ".timeout 20000", f".backup '{dst}'")
+        check = run("sqlite3", dst, "PRAGMA quick_check;", capture_output=True, text=True).stdout.strip()
+        if check != "ok":
+            problems.append(f"база {src} пошкоджена")
+        st = os.stat(src)
+        os.chown(dst, st.st_uid, st.st_gid)
+        os.chmod(dst, st.st_mode & 0o7777)
+        done.append(src[1:])
+    return done
+
+
+def write_info(stage):
+    info = stage + "/backup-info"
+    os.makedirs(info)
+    for name, cmd in {
+        "packages.txt": ["dpkg", "--get-selections"], "services.txt": ["systemctl", "list-unit-files", "--state=enabled", "--no-pager"],
+        "docker.txt": ["docker", "ps", "-a", "--no-trunc"], "disks.txt": ["lsblk", "-f"],
+    }.items():
+        with open(f"{info}/{name}", "w") as f:
+            subprocess.run(cmd, stdout=f, stderr=subprocess.DEVNULL)
+    # Pi-hole's own export: settings and lists without the 400 MB blocklist database.
+    if subprocess.run(["pihole-FTL", "--teleporter"], cwd=info, stdout=subprocess.DEVNULL).returncode or not glob.glob(info + "/*.zip"):
+        problems.append("не вдалося експортувати Pi-hole")
+
+
+def make_archive(target):
+    present = [p for p in PATHS if os.path.exists("/" + p)]
+    missing = sorted(set(PATHS) - set(present))
+    if missing:
+        problems.append("не знайдено: " + ", ".join(missing))
+
+    with tempfile.TemporaryDirectory(prefix=".work-", dir=DEST) as stage:
+        databases = snapshot_databases(stage)
+        write_info(stage)
+        cmd = ["tar", "--create", "--one-file-system", "--warning=no-file-ignored", "--anchored", "--wildcards"]
+        cmd += [f"--exclude={p}" for p in EXCLUDE]
+        # The live database files are replaced by the snapshots. Applies to the first root only.
+        cmd += ["--no-wildcards"] + [f"--exclude={d}{s}" for d in databases for s in ("-wal", "-shm")]
+        listing = os.path.join(stage, ".live-dbs")
+        with open(listing, "w") as f:
+            f.write("".join(d + "\n" for d in databases))
+        partial = target + ".partial"
+        try:
+            with open(partial, "wb") as out:
+                live = subprocess.Popen(cmd + [f"--exclude-from={listing}", "-C", "/", *present], stdout=subprocess.PIPE)
+                # Two tar streams joined; readers need --ignore-zeros. The second one holds only
+                # files, so staging directory modes never overwrite the real ones.
+                joined = subprocess.Popen(["zstd", "-q", "-6", "-T2"], stdin=subprocess.PIPE, stdout=out)
+                shutil.copyfileobj(live.stdout, joined.stdin, 1 << 20)
+                if live.wait() not in (0, 1):  # 1: a file changed while being read
+                    raise RuntimeError(f"tar exited with {live.returncode}")
+                snap = subprocess.Popen(["tar", "--create", "-C", stage, "--files-from", listing, "backup-info"], stdout=subprocess.PIPE)
+                shutil.copyfileobj(snap.stdout, joined.stdin, 1 << 20)
+                joined.stdin.close()
+                if snap.wait() or joined.wait():
+                    raise RuntimeError("archive creation failed")
+                os.fsync(out.fileno())
+            names = set(run("tar", "--ignore-zeros", "--zstd", "-tf", partial, capture_output=True, text=True).stdout.splitlines())
+            lost = [d for d in databases + ["etc/fstab"] if d not in names]
+            if lost:
+                raise RuntimeError(f"archive is missing {lost}")
+            os.rename(partial, target)
+        finally:
+            if os.path.exists(partial):
+                os.remove(partial)
+    log(f"{target}: {os.path.getsize(target) / 1e6:.0f} MB, {len(names)} entries, {len(databases)} databases")
+
+
+def to_keep(names):
+    """Newest copy of each of the last 7 days, plus the last 4 Sundays."""
+    by_day = {}
+    for n in sorted(names):
+        by_day[NAME.match(n)[1]] = n
+    days = sorted(by_day, reverse=True)
+    sundays = [d for d in days if datetime.date.fromisoformat(d).weekday() == 6]
+    return {by_day[d] for d in days[:KEEP_DAILY] + sundays[:KEEP_WEEKLY]}
+
+
+def prune(folder):
+    names = [n for n in os.listdir(folder) if NAME.match(n)]
+    for n in set(names) - to_keep(names):
+        os.remove(os.path.join(folder, n))
+        log(f"removed old {folder}/{n}")
+
+
+def sha256(stream):
+    h = hashlib.sha256()
+    while chunk := stream.read(1 << 20):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+def gpg(*args):
+    return ["gpg", "--batch", "--yes", "--quiet", "--no-symkey-cache", "--pinentry-mode", "loopback",
+            "--passphrase-file", PASS_FILE, *args]
+
+
+def mount_usb():
+    os.makedirs(USB_MOUNT, exist_ok=True)
+    run("mount", "-t", "vfat", "-o", "umask=077,noexec,nosuid,nodev,utf8", USB_DEV, USB_MOUNT)
+
+
+def copy_to_usb(archive):
+    if not os.path.exists(USB_DEV):
+        raise RuntimeError("флешку не підключено")
+    if os.path.ismount(USB_MOUNT):
+        run("umount", USB_MOUNT)
+    mount_usb()
+    try:
+        folder = os.path.join(USB_MOUNT, USB_DIR)
+        os.makedirs(folder, exist_ok=True)
+        for leftover in glob.glob(folder + "/*.partial"):
+            os.remove(leftover)
+        if shutil.disk_usage(folder).free < os.path.getsize(archive) * 1.1:
+            raise RuntimeError("на флешці бракує місця")
+        target = os.path.join(folder, os.path.basename(archive) + ".gpg")
+        with open(os.path.join(folder, "README.txt"), "w") as f:
+            f.write(README)
+        with tempfile.TemporaryDirectory() as home:
+            env = {**os.environ, "GNUPGHOME": home}
+            run(*gpg("--symmetric", "--cipher-algo", "AES256", "-z", "0", "-o", target + ".partial", archive), env=env)
+            # Remount, so the check reads the stick and not the page cache.
+            run("sync", "-f", folder)
+            run("umount", USB_MOUNT)
+            mount_usb()
+            with open(archive, "rb") as f:
+                want = sha256(f)
+            p = subprocess.Popen(gpg("--decrypt", target + ".partial"), stdout=subprocess.PIPE, env=env)
+            got = sha256(p.stdout)
+            if p.wait() or got != want:
+                os.remove(target + ".partial")
+                raise RuntimeError("копія на флешці не збігається з оригіналом")
+        os.rename(target + ".partial", target)
+        prune(folder)
+        log(f"{target}: verified")
+    finally:
+        run("sync")
+        run("umount", USB_MOUNT)
+
+
+README = """Mykola backups (encrypted, AES-256). The password is kept outside the Raspberry Pi.
+
+List:     gpg -d FILE.tar.zst.gpg | tar --ignore-zeros --zstd -t
+Extract:  gpg -d FILE.tar.zst.gpg | sudo tar --ignore-zeros --zstd -xp -C /some/empty/folder
+
+Paths inside match the original system. Stop a service before replacing its files,
+and delete old *-wal and *-shm files next to a restored database.
+"""
+
+
+def main():
+    os.umask(0o077)
+    source = subprocess.run(["findmnt", "-no", "UUID", "--mountpoint", DATA_MOUNT], capture_output=True, text=True).stdout.strip()
+    if source != DATA_UUID:
+        raise RuntimeError("диск /data не змонтовано")
+    os.makedirs(DEST, mode=0o700, exist_ok=True)
+    os.chmod(DEST, 0o700)
+    for stale in glob.glob(DEST + "/.work-*") + glob.glob(DEST + "/*.partial"):
+        shutil.rmtree(stale) if os.path.isdir(stale) else os.remove(stale)
+    if shutil.disk_usage(DEST).free < 5e9:
+        raise RuntimeError("на /data менше 5 ГБ вільного місця")
+
+    archive = f"{DEST}/mykola-{datetime.datetime.now():%Y-%m-%d_%H%M%S}.tar.zst"
+    make_archive(archive)
+    prune(DEST)
+    try:
+        copy_to_usb(archive)
+    except Exception as e:
+        log(f"usb: {e}")
+        problems.append(f"копія на флешку не записалася ({e})")
+    if problems:
+        notify("Бекап зроблено із зауваженнями", "; ".join(problems))
+        return 1
+    log("done")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:
+        log(f"FAILED: {e}")
+        notify("Бекап не вдався", str(e))
+        sys.exit(1)

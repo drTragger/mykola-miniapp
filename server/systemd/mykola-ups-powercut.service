@@ -1,0 +1,17 @@
+[Unit]
+Description=Cut UPS power on system shutdown
+DefaultDependencies=no
+Before=shutdown.target reboot.target halt.target poweroff.target
+Conflicts=reboot.target
+Conflicts=halt.target
+Conflicts=poweroff.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/true
+ExecStop=/usr/local/bin/mykola-ups-powercut.sh
+RemainAfterExit=yes
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

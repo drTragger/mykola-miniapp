@@ -1,0 +1,11 @@
+[Unit]
+Description=Run mykola-tempwatch every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+Unit=mykola-tempwatch.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

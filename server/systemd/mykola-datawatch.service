@@ -1,0 +1,7 @@
+[Unit]
+Description=Mykola /data disk watchdog (remount after USB drop)
+After=local-fs.target network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mykola-datawatch.sh

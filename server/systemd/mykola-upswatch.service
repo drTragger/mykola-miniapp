@@ -1,0 +1,14 @@
+[Unit]
+Description=Mykola UPS Watch
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/mykola-upswatch.sh
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target
