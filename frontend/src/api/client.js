@@ -1,5 +1,3 @@
-import { inTelegram, telegram } from '../telegram'
-
 export class ApiError extends Error {
   constructor(message, status, code) {
     super(message)
@@ -8,12 +6,8 @@ export class ApiError extends Error {
   }
 }
 
-// The PWA is authenticated by its session cookie, the others by a header.
-function authHeaders() {
-  if (inTelegram) return { 'X-Telegram-Init-Data': telegram.initData }
-  if (import.meta.env.DEV) return { 'X-Debug-Dev-Access': '1' }
-  return {}
-}
+// The app is authenticated by its session cookie, the dev server by a header.
+const authHeaders = import.meta.env.DEV ? { 'X-Debug-Dev-Access': '1' } : {}
 
 export async function request(method, url, body) {
   let response
@@ -21,7 +15,7 @@ export async function request(method, url, body) {
     response = await fetch(url, {
       method,
       cache: 'no-store',
-      headers: { ...authHeaders(), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      headers: { ...authHeaders, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body)
     })
   } catch {

@@ -42,7 +42,7 @@ pwa_send() {
     --data-urlencode "text=$1" "${@:2}" || true
 }
 
-tg_send() {
+notify() {
   local text="$1"
 
   # "⛔" means poweroff follows: wait for the push, but never longer than 5 s.
@@ -51,14 +51,6 @@ tg_send() {
     "⛔"*) pwa_send "$text" --max-time 5 ;;
     *) pwa_send "$text" --max-time 10 --retry 5 --retry-delay 5 --retry-connrefused & ;;
   esac
-
-  [ -z "${TELEGRAM_BOT_TOKEN:-}" ] && return 0
-  [ -z "${TELEGRAM_CHAT_ID:-}" ] && return 0
-
-  curl -sS --max-time 5 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-    -d "chat_id=${TELEGRAM_CHAT_ID}" \
-    -d "parse_mode=Markdown" \
-    --data-urlencode "text=${text}" >/dev/null || true
 }
 
 LAST_I2C_ALERT_TS=0
@@ -242,7 +234,7 @@ while :; do
   if ! read_metrics; then
     log "UPS not responding (I2C error)"
     if i2c_alert_ok; then
-      tg_send "⚠️ *UPS не відповідає по I2C*. Можливо завис контролер."
+      notify "⚠️ *UPS не відповідає по I2C*. Можливо завис контролер."
     fi
     sleep "$SAMPLE_SEC"
     continue
@@ -256,18 +248,18 @@ while :; do
 
   if (( CELL_DELTA_MV >= CELL_IMBALANCE_WARN_MV )); then
     if balance_alert_ok "$CELL_DELTA_MV"; then
-      tg_send "⚠️ *UPS battery imbalance*: Δ=${CELL_DELTA_MV} mV."
+      notify "⚠️ *UPS battery imbalance*: Δ=${CELL_DELTA_MV} mV."
       log "cell imbalance alert delta=${CELL_DELTA_MV}mV"
     fi
   fi
 
   if (( ON_BATTERY == 1 && prev_on_battery == 0 )); then
-    tg_send "🔋 *Перехід на батарею*: ${BAT_PCT}% • $(fmt_minutes "$REMAIN_DISCH_MIN")"
+    notify "🔋 *Перехід на батарею*: ${BAT_PCT}% • $(fmt_minutes "$REMAIN_DISCH_MIN")"
     log "transition to battery pct=${BAT_PCT}"
   fi
 
   if (( VBUS_PRESENT == 1 && prev_vbus_present == 0 )); then
-    tg_send "✅ *Зовнішнє живлення повернулося*: ${BAT_PCT}%"
+    notify "✅ *Зовнішнє живлення повернулося*: ${BAT_PCT}%"
     log "external power restored pct=${BAT_PCT}"
     low_since=0
     LAST_LOW_SENT_FOR=-1
@@ -281,7 +273,7 @@ while :; do
     hold=$((now - low_since))
     if (( hold >= LOW_HOLDOFF_SEC )); then
       if (( LAST_LOW_SENT_FOR != BAT_PCT )) && alert_ok; then
-        tg_send "⚠️ *Низький заряд UPS*: ${BAT_PCT}% • $(fmt_minutes "$REMAIN_DISCH_MIN")"
+        notify "⚠️ *Низький заряд UPS*: ${BAT_PCT}% • $(fmt_minutes "$REMAIN_DISCH_MIN")"
         log "low alert pct=${BAT_PCT} hold=${hold}s"
         LAST_LOW_SENT_FOR=$BAT_PCT
       fi
@@ -298,7 +290,7 @@ while :; do
       cell_crit_since=$now
     fi
     if (( now - cell_crit_since >= CELL_CRIT_HOLD_SEC )); then
-      tg_send "⛔ *Критична комірка UPS*: ${CELL_MIN_MV} мВ (заряд ${BAT_PCT}%, Δ=${CELL_DELTA_MV} мВ) → вимикаю"
+      notify "⛔ *Критична комірка UPS*: ${CELL_MIN_MV} мВ (заряд ${BAT_PCT}%, Δ=${CELL_DELTA_MV} мВ) → вимикаю"
       log "cell critical min=${CELL_MIN_MV}mV pct=${BAT_PCT} delta=${CELL_DELTA_MV}mV; creating UPS power-cut flag and powering off"
       touch /run/mykola-ups-powercut
       /bin/systemctl poweroff
@@ -311,13 +303,13 @@ while :; do
   if (( DISCHARGING == 1 && CELL_MIN_MV >= 1000 && CELL_MIN_MV <= CELL_LOW_MV )); then
     if (( now - LAST_CELL_LOW_TS >= ALERT_COOLDOWN_MIN * 60 )); then
       LAST_CELL_LOW_TS=$now
-      tg_send "⚠️ *Низька напруга комірки UPS*: ${CELL_MIN_MV} мВ (заряд ${BAT_PCT}%, Δ=${CELL_DELTA_MV} мВ)"
+      notify "⚠️ *Низька напруга комірки UPS*: ${CELL_MIN_MV} мВ (заряд ${BAT_PCT}%, Δ=${CELL_DELTA_MV} мВ)"
       log "cell low alert min=${CELL_MIN_MV}mV pct=${BAT_PCT}"
     fi
   fi
 
   if (( DISCHARGING == 1 && BAT_PCT <= CRIT_PCT )); then
-    tg_send "⛔ *Критичний заряд*: ${BAT_PCT}% → вимикаю"
+    notify "⛔ *Критичний заряд*: ${BAT_PCT}% → вимикаю"
     log "creating UPS power-cut flag and powering off"
     touch /run/mykola-ups-powercut
     /bin/systemctl poweroff

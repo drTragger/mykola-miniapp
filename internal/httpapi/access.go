@@ -3,7 +3,6 @@ package httpapi
 import (
 	"net"
 	"net/http"
-	"slices"
 	"time"
 
 	"github.com/drTragger/mykola-miniapp/internal/auth"
@@ -17,8 +16,7 @@ const (
 	codePasskeyRequired = "passkey_required"
 )
 
-// access decides who may call the API: the owner's passkey session,
-// or as a fallback the owner's Telegram account.
+// access lets only the owner's passkey session call the API.
 type access struct {
 	auth *auth.Service
 	cfg  config.Config
@@ -39,10 +37,8 @@ func (a access) guard(next http.Handler, needFresh bool) http.Handler {
 				next.ServeHTTP(w, r)
 				return
 			}
-			if status, message := a.checkTelegram(r); status != http.StatusOK {
-				writeError(w, status, message)
-				return
-			}
+			writeError(w, http.StatusUnauthorized, "Потрібно увійти")
+			return
 		case !a.auth.SameOrigin(r):
 			writeError(w, http.StatusForbidden, "bad origin")
 			return
@@ -52,21 +48,6 @@ func (a access) guard(next http.Handler, needFresh bool) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func (a access) checkTelegram(r *http.Request) (status int, message string) {
-	initData := r.Header.Get("X-Telegram-Init-Data")
-	if initData == "" {
-		return http.StatusUnauthorized, "Потрібно увійти"
-	}
-	userID, ok := validateTelegramInitData(initData, a.cfg.Telegram.Token)
-	if !ok {
-		return http.StatusUnauthorized, "Сеанс Telegram застарів, відкрий застосунок знову"
-	}
-	if !slices.Contains(a.cfg.Telegram.AdminIDs, userID) {
-		return http.StatusForbidden, "Немає доступу"
-	}
-	return http.StatusOK, ""
 }
 
 // isDevRequest is true only for a direct request from this machine.

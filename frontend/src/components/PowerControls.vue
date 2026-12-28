@@ -1,7 +1,6 @@
 <script setup>
 import { ref } from 'vue'
 import { sendPowerAction } from '../api/power'
-import { confirmAction } from '../telegram'
 
 const busy = ref(false)
 const message = ref('')
@@ -10,7 +9,7 @@ const error = ref('')
 async function run(action, question, done) {
   message.value = ''
   error.value = ''
-  if (!(await confirmAction(question))) return
+  if (!window.confirm(question)) return
 
   busy.value = true
   try {

@@ -28,7 +28,6 @@ func TestPasskeyFlow(t *testing.T) {
 	}
 
 	var cfg config.Config
-	cfg.Telegram.Token = "123:test"
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux := http.NewServeMux()
 	a := access{auth: svc, cfg: cfg}

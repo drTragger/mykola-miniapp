@@ -13,11 +13,6 @@ type Config struct {
 		Addr string `toml:"addr"`
 	} `toml:"app"`
 
-	Telegram struct {
-		Token    string  `toml:"token"`
-		AdminIDs []int64 `toml:"admin_ids"`
-	} `toml:"telegram"`
-
 	QBittorrent struct {
 		BaseURL  string `toml:"base_url"`
 		Username string `toml:"username"`

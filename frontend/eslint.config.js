@@ -17,10 +17,6 @@ export default [
     languageOptions: { globals: globals.serviceworker }
   },
   {
-    files: ['public/telegram.js'],
-    languageOptions: { globals: globals.browser, sourceType: 'script' }
-  },
-  {
     files: ['*.cjs'],
     languageOptions: { globals: globals.node, sourceType: 'commonjs' }
   },

@@ -10,11 +10,11 @@ import (
 
 const slowRequest = 2 * time.Second
 
-// contentPolicy allows only our own scripts and the Telegram SDK. PrimeVue adds
+// contentPolicy allows only our own scripts. PrimeVue adds
 // style elements at run time, and posters come from TMDB and TheTVDB.
-const contentPolicy = "default-src 'self'; script-src 'self' https://telegram.org; " +
+const contentPolicy = "default-src 'self'; script-src 'self'; " +
 	"style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; " +
-	"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self' https://web.telegram.org"
+	"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -38,13 +38,11 @@ sudo systemctl start --no-block mykola-diskscan
 
 | Файл | Вміст |
 |---|---|
-| `/etc/mykola-upswatch.conf` | Пороги UPS і токен Telegram, зразок у `mykola-upswatch.conf.example` |
+| `/etc/mykola-upswatch.conf` | Пороги UPS, зразок у `mykola-upswatch.conf.example` |
 | `/etc/mykola-pwa.header` | `Authorization: Bearer <токен>`, токен дає `mykola-miniapp hook-token` |
 | `/etc/mykola-backup.pass` | Пароль від копій на флешці |
 
 Усі три мають належати root і мати права `600`.
-
-Новий токен бота: `sudo server/set-telegram-token`. Скрипт перевірить його, запише в обидва файли й перезапустить служби.
 
 На новому сервері після встановлення увімкни служби:
 

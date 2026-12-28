@@ -2,15 +2,6 @@
 
 set -euo pipefail
 
-# Telegram is optional: a missing or broken config must not stop the temperature guard.
-CONF="${CONF:-/etc/mykola-upswatch.conf}"
-if [ -r "$CONF" ]; then
-  # shellcheck disable=SC1090
-  source "$CONF" || true
-fi
-BOT_TOKEN="${TELEGRAM_BOT_TOKEN:-}"
-CHAT_ID="${TELEGRAM_CHAT_ID:-}"
-
 WARNING_TEMP=75
 CRITICAL_TEMP=85
 
@@ -34,19 +25,6 @@ pwa_send() {
   [ -r "$PWA_HEADER_FILE" ] || return 0
   curl -sS -f -o /dev/null --max-time 5 -X POST "$PWA_HOOK_URL" -H "@$PWA_HEADER_FILE" \
     --data-urlencode "text=$1" || true
-}
-
-send_telegram() {
-  local text="$1"
-
-  pwa_send "$text"
-  [ -n "$BOT_TOKEN" ] && [ -n "$CHAT_ID" ] || return 0
-
-  curl -s --max-time 5 -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
-    -d chat_id="${CHAT_ID}" \
-    --data-urlencode text="${text}" \
-    -d parse_mode="Markdown" \
-    >/dev/null || true
 }
 
 get_cpu_temp() {
@@ -89,11 +67,11 @@ TEMP_INT="${TEMP%.*}"
 
 if (( TEMP_INT >= CRITICAL_TEMP )); then
   if should_send "$LAST_CRITICAL_FILE" "$CRITICAL_COOLDOWN"; then
-    send_telegram "🚨 *${HOSTNAME}*: критична температура CPU: *${TEMP}°C*"
+    pwa_send "🚨 *${HOSTNAME}*: критична температура CPU: *${TEMP}°C*"
     mark_sent "$LAST_CRITICAL_FILE"
   fi
 
-  send_telegram "🛑 *${HOSTNAME}*: виконую аварійне вимкнення через *${TEMP}°C*"
+  pwa_send "🛑 *${HOSTNAME}*: виконую аварійне вимкнення через *${TEMP}°C*"
   /sbin/shutdown -h now
 
   exit 0
@@ -101,7 +79,7 @@ fi
 
 if (( TEMP_INT >= WARNING_TEMP )); then
   if should_send "$LAST_WARNING_FILE" "$WARNING_COOLDOWN"; then
-    send_telegram "⚠️ *${HOSTNAME}*: висока температура CPU: *${TEMP}°C*"
+    pwa_send "⚠️ *${HOSTNAME}*: висока температура CPU: *${TEMP}°C*"
     mark_sent "$LAST_WARNING_FILE"
   fi
 fi

@@ -68,7 +68,6 @@ clean:
 	rm -rf internal/web/dist
 
 server-check:
-	python3 -c "import ast; ast.parse(open('server/set-telegram-token').read())"
 	for f in server/scripts/*.sh; do bash -n $$f || exit 1; done
 	python3 -c "import ast; ast.parse(open('server/scripts/mykola-backup').read())"
 	python3 -B server/tests/test_diskwatch.py

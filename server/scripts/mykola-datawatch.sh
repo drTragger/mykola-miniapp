@@ -9,7 +9,6 @@ DEV="/dev/disk/by-uuid/$UUID"
 SERVICES=(jellyfin qbittorrent sonarr radarr bazarr)
 FAILS_NEEDED="${FAILS_NEEDED:-2}"
 STATE="/run/mykola-datawatch.fails"
-CONF="/etc/mykola-upswatch.conf"
 DRY_RUN="${DRY_RUN:-0}"
 
 exec 9>/run/mykola-datawatch.lock
@@ -32,17 +31,9 @@ pwa_send() {
     --data-urlencode "text=$1" || true
 }
 
-tg() {
-  [ "$DRY_RUN" = "1" ] && { log "DRY-RUN telegram: $1"; return 0; }
+notify() {
+  [ "$DRY_RUN" = "1" ] && { log "DRY-RUN notify: $1"; return 0; }
   pwa_send "$1"
-  ( # shellcheck disable=SC1090
-    source "$CONF" 2>/dev/null || exit 0
-    [ -z "${TELEGRAM_BOT_TOKEN:-}" ] && exit 0
-    [ -z "${TELEGRAM_CHAT_ID:-}" ] && exit 0
-    curl -sS -m 15 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-      -d "chat_id=${TELEGRAM_CHAT_ID}" -d "parse_mode=Markdown" \
-      --data-urlencode "text=$1" >/dev/null 2>&1 || true
-  )
 }
 
 healthy() {
@@ -63,7 +54,7 @@ recover() {
   fi
 
   log "recovering $MNT"
-  tg "⚠️ *Диск /data відпав* — відновлюю (зупиняю сервіси, перевіряю, монтую)."
+  notify "⚠️ *Диск /data відпав* — відновлюю (зупиняю сервіси, перевіряю, монтую)."
 
   run systemctl stop "${SERVICES[@]}"
   run umount "$MNT" 2>/dev/null || run umount -l "$MNT" 2>/dev/null || true
@@ -73,19 +64,19 @@ recover() {
   local rc=$?
   if (( rc >= 4 )); then
     log "e2fsck failed rc=$rc, not mounting"
-    tg "⛔ */data*: fsck знайшов помилки (код $rc). Диск НЕ змонтовано, потрібне ручне втручання."
+    notify "⛔ */data*: fsck знайшов помилки (код $rc). Диск НЕ змонтовано, потрібне ручне втручання."
     return 1
   fi
 
   if ! run mount "$MNT"; then
     log "mount failed"
-    tg "⛔ */data*: не вдалося змонтувати диск."
+    notify "⛔ */data*: не вдалося змонтувати диск."
     return 1
   fi
 
   run systemctl start "${SERVICES[@]}"
   log "recovered"
-  tg "✅ *Диск /data відновлено*, сервіси запущено."
+  notify "✅ *Диск /data відновлено*, сервіси запущено."
   return 0
 }
 

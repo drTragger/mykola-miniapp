@@ -1,4 +1,4 @@
-// Package power runs host shutdown/reboot on behalf of the Telegram bot and the Mini App API.
+// Package power runs host shutdown/reboot for the API.
 package power
 
 import (

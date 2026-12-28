@@ -7,7 +7,6 @@ import ErrorBox from '../components/ErrorBox.vue'
 import PowerControls from '../components/PowerControls.vue'
 import StatusPill from '../components/StatusPill.vue'
 import { useResource } from '../composables/useResource'
-import { inTelegram } from '../telegram'
 import { formatNumber, formatUnixTime } from '../utils/formatters'
 
 const VPN_INTERFACE = 'wg0'
@@ -166,6 +165,6 @@ const users = computed(() =>
     </template>
 
     <PowerControls />
-    <DeviceSettings v-if="!inTelegram" />
+    <DeviceSettings />
   </section>
 </template>

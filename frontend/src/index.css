@@ -44,9 +44,7 @@
 
 @layer utilities {
   .app-shell {
-    padding-top: calc(
-      max(var(--tg-safe-top, 0px), env(safe-area-inset-top, 0px)) + var(--tg-extra-top, 0px) + 12px
-    );
+    padding-top: calc(env(safe-area-inset-top, 0px) + 12px);
   }
 
   .no-scrollbar {

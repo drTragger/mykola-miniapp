@@ -3,10 +3,9 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import App from './App.vue'
 import LoginView from './views/LoginView.vue'
 import { isAuthenticated } from './api/auth'
-import { inTelegram } from './telegram'
 
-// Telegram and the dev server authenticate with request headers instead of a session.
-const headerAuth = inTelegram || import.meta.env.DEV
+// The dev server authenticates with a request header instead of a session.
+const headerAuth = import.meta.env.DEV
 const state = ref(headerAuth ? 'app' : 'loading')
 
 async function check() {

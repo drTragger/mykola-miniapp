@@ -112,7 +112,7 @@ func hooksHandler(token string, notify func(context.Context, push.Message) error
 	}
 }
 
-// textHook accepts the text host watchdogs (UPS, disk, temperature) also send to Telegram: "⚠️ *Title*: details".
+// textHook accepts the text of host watchdogs (UPS, disk, temperature): "⚠️ *Title*: details".
 func textHook(token, source string, notify func(context.Context, push.Message) error) http.HandlerFunc {
 	authorized := hookAuth(token)
 

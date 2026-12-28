@@ -1,4 +1,3 @@
-import { inTelegram } from '../telegram'
 import { fromBase64Url, toBase64Url } from '../utils/base64url'
 import { apiDelete, apiGet, apiPost, request } from './client'
 
@@ -83,7 +82,7 @@ export async function login() {
 
 // Asks for Face ID before an action that is hard to undo, unless it was just used.
 export async function confirmIdentity() {
-  if (inTelegram || import.meta.env.DEV || Date.now() - confirmedAt < IDENTITY_MAX_AGE) return
+  if (import.meta.env.DEV || Date.now() - confirmedAt < IDENTITY_MAX_AGE) return
   await login()
 }
 

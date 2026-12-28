@@ -42,7 +42,7 @@ func (f *fakeTorrents) Preferences(context.Context) (qbittorrent.Preferences, er
 
 func TestRouter(t *testing.T) {
 	dir := t.TempDir()
-	a := testAccess(t)
+	a, db := testAccess(t)
 	metricsSvc, err := metrics.New(filepath.Join(dir, "m.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +64,7 @@ func TestRouter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	owner := map[string]string{"X-Telegram-Init-Data": signedInitData(42, time.Now())}
+	owner := signIn(t, db, 0)
 	call := func(method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		for k, v := range headers {

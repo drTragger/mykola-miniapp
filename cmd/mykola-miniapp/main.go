@@ -19,7 +19,6 @@ import (
 	"github.com/drTragger/mykola-miniapp/internal/qbittorrent"
 	"github.com/drTragger/mykola-miniapp/internal/store"
 	"github.com/drTragger/mykola-miniapp/internal/system"
-	"github.com/drTragger/mykola-miniapp/internal/telegram"
 	"github.com/drTragger/mykola-miniapp/internal/ups"
 	"github.com/drTragger/mykola-miniapp/internal/web"
 )
@@ -123,7 +122,6 @@ func serve() error {
 	go systemSvc.Run(ctx)
 	go pushSvc.Run(ctx)
 	go pushSvc.WatchDownloads(ctx, torrents, cfg.QBittorrent.ManagedCategories)
-	go runTelegramBot(ctx, cfg)
 
 	server := &http.Server{
 		Addr:              cfg.App.Addr,
@@ -146,14 +144,4 @@ func serve() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return server.Shutdown(shutdownCtx)
-}
-
-func runTelegramBot(ctx context.Context, cfg config.Config) {
-	defer func() {
-		if r := recover(); r != nil {
-			log.Printf("telegram bot panic recovered: %v", r)
-		}
-	}()
-
-	telegram.StartBot(ctx, cfg)
 }

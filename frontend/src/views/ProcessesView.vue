@@ -4,7 +4,6 @@ import { fetchProcesses, sendProcessAction } from '../api/processes'
 import ErrorBox from '../components/ErrorBox.vue'
 import StatTile from '../components/StatTile.vue'
 import { usePolling } from '../composables/usePolling'
-import { confirmAction } from '../telegram'
 import { formatBytes, formatDuration, formatNumber } from '../utils/formatters'
 
 const PAGE_SIZE = 25
@@ -83,7 +82,7 @@ const status = (item) => STATUSES[item.status] ?? { label: item.status || '—',
 const actionsFor = (item) => [item.status === 'stop' ? 'cont' : 'stop', 'term', 'kill']
 
 async function run(item, action) {
-  if (!(await confirmAction(`${ACTIONS[action].label} «${item.name}» (PID ${item.pid})?`))) return
+  if (!window.confirm(`${ACTIONS[action].label} «${item.name}» (PID ${item.pid})?`)) return
   busyPid.value = item.pid
   try {
     await sendProcessAction(item.pid, action)

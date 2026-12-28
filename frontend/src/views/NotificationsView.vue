@@ -1,7 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NotificationCard from '../components/NotificationCard.vue'
-import { confirmAction } from '../telegram'
 
 const props = defineProps({
   items: { type: Array, required: true },
@@ -58,7 +57,7 @@ onBeforeUnmount(() => observer?.disconnect())
 watch(() => [props.items.length, props.hasMore, props.error], watchEnd)
 
 async function clearAll() {
-  if (await confirmAction('Видалити всі сповіщення?')) emit('clear')
+  if (window.confirm('Видалити всі сповіщення?')) emit('clear')
 }
 </script>
 

@@ -6,7 +6,6 @@ import BottomNav from './components/BottomNav.vue'
 import DeviceHero from './components/DeviceHero.vue'
 import { useNotifications } from './composables/useNotifications'
 import { useResource } from './composables/useResource'
-import { telegram } from './telegram'
 import { formatClock, formatDuration } from './utils/formatters'
 import NotificationsView from './views/NotificationsView.vue'
 import OverviewView from './views/OverviewView.vue'
@@ -52,17 +51,7 @@ function onWorkerMessage(event) {
   if (event.data?.type === 'open') openTab(event.data.url)
 }
 
-function fitTelegram() {
-  telegram.ready()
-  telegram.expand()
-  const top = telegram.contentSafeAreaInset?.top ?? telegram.safeAreaInset?.top ?? 0
-  const { style } = document.documentElement
-  style.setProperty('--tg-safe-top', `${top}px`)
-  style.setProperty('--tg-extra-top', top > 0 ? '16px' : '0px')
-}
-
 onMounted(() => {
-  if (telegram) fitTelegram()
   if (new URLSearchParams(location.search).has('tab')) {
     openTab(location.href)
     history.replaceState(null, '', '/' + location.hash)
