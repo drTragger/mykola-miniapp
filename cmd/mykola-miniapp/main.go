@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -15,83 +14,116 @@ import (
 	"github.com/drTragger/mykola-miniapp/internal/config"
 	"github.com/drTragger/mykola-miniapp/internal/httpapi"
 	"github.com/drTragger/mykola-miniapp/internal/metrics"
+	"github.com/drTragger/mykola-miniapp/internal/processes"
 	"github.com/drTragger/mykola-miniapp/internal/push"
 	"github.com/drTragger/mykola-miniapp/internal/qbittorrent"
 	"github.com/drTragger/mykola-miniapp/internal/store"
 	"github.com/drTragger/mykola-miniapp/internal/system"
 	"github.com/drTragger/mykola-miniapp/internal/telegram"
 	"github.com/drTragger/mykola-miniapp/internal/ups"
+	"github.com/drTragger/mykola-miniapp/internal/web"
+)
+
+const (
+	configPath      = "config.toml"
+	shutdownTimeout = 10 * time.Second
 )
 
 func main() {
-	authDB, err := store.Open(store.DefaultPath)
-	if err != nil {
-		log.Fatal("open auth db: ", err)
-	}
-	defer authDB.Close()
-
+	log.SetFlags(0) // journald adds the time
+	var err error
 	if len(os.Args) > 1 {
-		if os.Args[1] == "hook-token" {
-			token, err := auth.HookToken(authDB)
-			if err != nil {
-				log.Fatal(err)
-			}
-			fmt.Println(token)
-			return
-		}
-		if os.Args[1] != "setup-code" {
-			log.Fatalf("unknown command %q (available: setup-code, hook-token)", os.Args[1])
-		}
-		code, err := auth.NewSetupCode(authDB)
+		err = runCommand(os.Args[1])
+	} else {
+		err = serve()
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+func runCommand(name string) error {
+	db, err := store.Open(store.DefaultPath)
+	if err != nil {
+		return fmt.Errorf("open auth db: %w", err)
+	}
+	defer db.Close()
+
+	switch name {
+	case "setup-code":
+		code, err := auth.NewSetupCode(db)
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
 		fmt.Printf("Код для додавання пристрою (діє %d хв, одноразовий): %s\n", int(auth.SetupCodeTTL.Minutes()), code)
-		return
+	case "hook-token":
+		token, err := auth.HookToken(db)
+		if err != nil {
+			return err
+		}
+		fmt.Println(token)
+	default:
+		return fmt.Errorf("unknown command %q (available: setup-code, hook-token)", name)
 	}
+	return nil
+}
 
-	cfg := config.Load()
-
-	authSvc, err := auth.New(authDB, cfg.Auth.Origin)
+func serve() error {
+	cfg, err := config.Load(configPath)
 	if err != nil {
-		log.Fatal("init auth: ", err)
+		return err
 	}
-	hookToken, err := auth.HookToken(authDB)
+	db, err := store.Open(store.DefaultPath)
 	if err != nil {
-		log.Fatal("init hooks: ", err)
+		return fmt.Errorf("open auth db: %w", err)
 	}
-	pushSvc, err := push.New(authDB, cfg.Push.Subject)
+	defer db.Close()
+
+	authSvc, err := auth.New(db, cfg.Auth.Origin)
 	if err != nil {
-		log.Fatal("init push: ", err)
+		return fmt.Errorf("init auth: %w", err)
 	}
-
-	if err := metrics.InitHistory(); err != nil {
-		log.Fatal(err)
+	hookToken, err := auth.HookToken(db)
+	if err != nil {
+		return fmt.Errorf("init hooks: %w", err)
 	}
-
-	if err := ups.InitHistory(); err != nil {
-		log.Fatal(err)
+	pushSvc, err := push.New(db, cfg.Push.Subject)
+	if err != nil {
+		return fmt.Errorf("init push: %w", err)
+	}
+	metricsSvc, err := metrics.New(metrics.HistoryPath)
+	if err != nil {
+		return err
+	}
+	upsSvc, err := ups.New(ups.HistoryPath)
+	if err != nil {
+		return err
+	}
+	torrents, err := qbittorrent.NewClient(cfg.QBittorrent.BaseURL, cfg.QBittorrent.Username, cfg.QBittorrent.Password)
+	if err != nil {
+		return err
+	}
+	systemSvc := system.New(torrents, metricsSvc.Network)
+	files, err := web.StaticFS()
+	if err != nil {
+		return err
+	}
+	handler, err := httpapi.NewRouter(httpapi.Deps{
+		Config: cfg, Auth: authSvc, Push: pushSvc, Metrics: metricsSvc, System: systemSvc, UPS: upsSvc,
+		Processes: processes.New(), Torrents: torrents, HookToken: hookToken, Files: files,
+	})
+	if err != nil {
+		return err
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-
-	metrics.StartBackgroundRefresh(ctx, 5*time.Second)
-	ups.StartBackgroundRefresh(ctx, 10*time.Second)
-	system.StartBackgroundRefresh(ctx, 15*time.Second)
-
+	go metricsSvc.Run(ctx)
+	go upsSvc.Run(ctx)
+	go systemSvc.Run(ctx)
+	go pushSvc.Run(ctx)
+	go pushSvc.WatchDownloads(ctx, torrents, cfg.QBittorrent.ManagedCategories)
 	go runTelegramBot(ctx, cfg)
-
-	qbClient, err := qbittorrent.NewClient(cfg)
-	if err != nil {
-		log.Fatal(err)
-	}
-	go pushSvc.WatchDownloads(ctx, qbClient, cfg.QBittorrent.ManagedCategories)
-
-	handler, err := httpapi.NewRouter(cfg, authSvc, pushSvc, hookToken)
-	if err != nil {
-		log.Fatal(err)
-	}
 
 	server := &http.Server{
 		Addr:              cfg.App.Addr,
@@ -101,25 +133,19 @@ func main() {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+	failed := make(chan error, 1)
+	go func() { failed <- server.ListenAndServe() }()
+	log.Println("listening on", cfg.App.Addr)
 
-	go func() {
-		log.Println("Mini App server started on", cfg.App.Addr)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatal(err)
-		}
-	}()
-
-	<-ctx.Done()
-	log.Println("Shutting down HTTP server...")
-
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		log.Printf("server shutdown error: %v", err)
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
 	}
-
-	log.Println("Shutdown complete")
+	log.Println("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	return server.Shutdown(shutdownCtx)
 }
 
 func runTelegramBot(ctx context.Context, cfg config.Config) {

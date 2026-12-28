@@ -17,7 +17,7 @@ const (
 )
 
 type TorrentLister interface {
-	ListTorrents() ([]qbittorrent.Torrent, error)
+	ListTorrents(ctx context.Context) ([]qbittorrent.Torrent, error)
 }
 
 // WatchDownloads notifies once per finished torrent. Seen completions are stored,
@@ -46,7 +46,7 @@ func (s *Service) WatchDownloads(ctx context.Context, lister TorrentLister, mana
 }
 
 func (s *Service) checkDownloads(ctx context.Context, lister TorrentLister, managed []string) error {
-	torrents, err := lister.ListTorrents()
+	torrents, err := lister.ListTorrents(ctx)
 	if err != nil {
 		return err
 	}

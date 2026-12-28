@@ -1,19 +1,22 @@
 package metrics
 
+import (
+	"time"
+
+	"github.com/drTragger/mykola-miniapp/internal/sysutil"
+)
+
 type Response struct {
-	OK          bool            `json:"ok"`
-	CollectedAt string          `json:"collectedAt,omitempty"`
-	Overview    OverviewMetrics `json:"overview"`
-	Network     NetworkMetrics  `json:"network"`
-	Services    ServicesMetrics `json:"services"`
-	Disks       []DiskMetrics   `json:"disks"`
-	Error       string          `json:"error,omitempty"`
+	CollectedAt time.Time       `json:"collectedAt"`
+	Overview    Overview        `json:"overview"`
+	Network     sysutil.Network `json:"network"`
+	Services    Services        `json:"services"`
+	Disks       []Disk          `json:"disks"`
 }
 
-type OverviewMetrics struct {
+type Overview struct {
 	CPUUsagePercent       float64 `json:"cpuUsagePercent"`
 	CPUTemperatureCelsius float64 `json:"cpuTemperatureCelsius"`
-	SSDTemperatureCelsius float64 `json:"ssdTemperatureCelsius"`
 	CPUThrottled          bool    `json:"cpuThrottled"`
 	RAMUsedBytes          uint64  `json:"ramUsedBytes"`
 	RAMTotalBytes         uint64  `json:"ramTotalBytes"`
@@ -24,7 +27,7 @@ type OverviewMetrics struct {
 	UptimeSeconds         uint64  `json:"uptimeSeconds"`
 }
 
-type DiskMetrics struct {
+type Disk struct {
 	Name               string  `json:"name"`
 	Device             string  `json:"device"`
 	Mountpoint         string  `json:"mountpoint"`
@@ -36,41 +39,10 @@ type DiskMetrics struct {
 	TemperatureCelsius float64 `json:"temperatureCelsius"`
 }
 
-type NetworkMetrics struct {
-	LocalIPv4    string  `json:"localIpv4"`
-	PublicIP     string  `json:"publicIp"`
-	PingMs       float64 `json:"pingMs"`
-	RxBytesTotal uint64  `json:"rxBytesTotal"`
-	TxBytesTotal uint64  `json:"txBytesTotal"`
-	RxSpeedBps   float64 `json:"rxSpeedBps"`
-	TxSpeedBps   float64 `json:"txSpeedBps"`
-	RxTotalHuman string  `json:"rxTotalHuman"`
-	TxTotalHuman string  `json:"txTotalHuman"`
-	RxSpeedHuman string  `json:"rxSpeedHuman"`
-	TxSpeedHuman string  `json:"txSpeedHuman"`
-}
-
-type ServicesMetrics struct {
+type Services struct {
 	Jellyfin    bool `json:"jellyfin"`
 	QBittorrent bool `json:"qBittorrent"`
 	Sonarr      bool `json:"sonarr"`
 	Radarr      bool `json:"radarr"`
 	Prowlarr    bool `json:"prowlarr"`
-	Fail2ban    bool `json:"fail2ban"`
-}
-
-type HistoryPoint struct {
-	Timestamp       int64   `json:"timestamp"`
-	CPUUsagePercent float64 `json:"cpuUsagePercent"`
-	CPUTempCelsius  float64 `json:"cpuTempCelsius"`
-	RAMUsagePercent float64 `json:"ramUsagePercent"`
-	RxSpeedBps      float64 `json:"rxSpeedBps"`
-	TxSpeedBps      float64 `json:"txSpeedBps"`
-	Time            string  `json:"time"`
-}
-
-type HistoryResponse struct {
-	OK     bool           `json:"ok"`
-	Points []HistoryPoint `json:"points"`
-	Error  string         `json:"error,omitempty"`
 }

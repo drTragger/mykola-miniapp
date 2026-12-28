@@ -1,14 +1,25 @@
+// Package processes lists host processes and sends them signals.
 package processes
 
 import (
+	"cmp"
+	"errors"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/shirou/gopsutil/v4/process"
+)
+
+const (
+	defaultLimit = 50
+	maxLimit     = 200
+
+	minSampleAge = 500 * time.Millisecond
+	maxSampleAge = 30 * time.Second
 )
 
 type ListParams struct {
@@ -34,86 +45,101 @@ var criticalNames = map[string]struct{}{
 	"wg-quick":         {},
 }
 
-func ListProcesses(params ListParams) ([]ProcessInfo, int, error) {
+// Service remembers CPU times between lists, to show current usage instead of a lifetime average.
+type Service struct {
+	mu        sync.Mutex
+	sampledAt time.Time
+	samples   map[processKey]float64 // CPU seconds used so far
+}
+
+// processKey includes the start time because process ids are reused.
+type processKey struct {
+	pid     int32
+	started int64
+}
+
+func New() *Service { return &Service{} }
+
+func (s *Service) List(params ListParams) ([]ProcessInfo, int, error) {
 	procs, err := process.Processes()
 	if err != nil {
 		return nil, 0, err
 	}
 
-	now := time.Now()
-	infos := buildProcessInfosParallel(procs, now)
-
-	items := make([]ProcessInfo, 0, len(infos))
+	usage := s.cpuUsage(procs)
 	search := strings.ToLower(strings.TrimSpace(params.Search))
-
-	for _, info := range infos {
-		if info.PID == 0 {
-			continue
+	items := make([]ProcessInfo, 0, len(procs))
+	for _, info := range describeAll(procs, usage) {
+		if info.PID != 0 && (search == "" || matchesSearch(info, search)) {
+			items = append(items, info)
 		}
-		if search != "" && !matchesSearch(info, search) {
-			continue
-		}
-		items = append(items, info)
 	}
-
-	total := len(items)
 	sortProcesses(items, params.Sort, params.Dir)
 
+	total := len(items)
 	limit := params.Limit
 	if limit <= 0 {
-		limit = 50
+		limit = defaultLimit
 	}
-	offset := params.Offset
-	if offset < 0 {
-		offset = 0
-	}
-	if offset >= len(items) {
-		return []ProcessInfo{}, total, nil
-	}
-
-	end := offset + limit
-	if end > len(items) {
-		end = len(items)
-	}
-
-	return items[offset:end], total, nil
+	start := min(max(params.Offset, 0), total)
+	end := min(start+min(limit, maxLimit), total)
+	return items[start:end], total, nil
 }
 
-func buildProcessInfosParallel(procs []*process.Process, now time.Time) []ProcessInfo {
+// cpuUsage returns percent of one core per process since the previous call.
+// Without a recent one it measures over a short pause.
+func (s *Service) cpuUsage(procs []*process.Process) map[int32]float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if age := time.Since(s.sampledAt); age < minSampleAge || age > maxSampleAge {
+		s.samples, s.sampledAt = cpuTimes(procs), time.Now()
+		time.Sleep(minSampleAge)
+	}
+	current, now := cpuTimes(procs), time.Now()
+	usage := cpuPercent(s.samples, current, now.Sub(s.sampledAt))
+	s.samples, s.sampledAt = current, now
+	return usage
+}
+
+func cpuPercent(before, after map[processKey]float64, elapsed time.Duration) map[int32]float64 {
+	usage := make(map[int32]float64, len(after))
+	for key, seconds := range after {
+		// A process that started in between used all its time since then.
+		usage[key.pid] = max(0, seconds-before[key]) / elapsed.Seconds() * 100
+	}
+	return usage
+}
+
+func cpuTimes(procs []*process.Process) map[processKey]float64 {
+	times := make(map[processKey]float64, len(procs))
+	for _, p := range procs {
+		started, err := p.CreateTime()
+		if err != nil {
+			continue
+		}
+		if t, err := p.Times(); err == nil {
+			times[processKey{p.Pid, started}] = t.User + t.System
+		}
+	}
+	return times
+}
+
+func describeAll(procs []*process.Process, usage map[int32]float64) []ProcessInfo {
 	infos := make([]ProcessInfo, len(procs))
-
-	workers := runtime.GOMAXPROCS(0) * 2
-	if workers < 4 {
-		workers = 4
+	jobs := make(chan int)
+	var wg sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) * 2 {
+		wg.Go(func() {
+			for i := range jobs {
+				infos[i] = describe(procs[i], usage[procs[i].Pid])
+			}
+		})
 	}
-	if workers > len(procs) {
-		workers = len(procs)
-	}
-	if workers < 1 {
-		return infos
-	}
-
-	jobs := make(chan int, len(procs))
 	for i := range procs {
 		jobs <- i
 	}
 	close(jobs)
-
-	var wg sync.WaitGroup
-	wg.Add(workers)
-
-	for w := 0; w < workers; w++ {
-		go func() {
-			defer wg.Done()
-			for idx := range jobs {
-				info, ok := buildProcessInfo(procs[idx], now)
-				if ok {
-					infos[idx] = info
-				}
-			}
-		}()
-	}
-
 	wg.Wait()
 	return infos
 }
@@ -124,85 +150,51 @@ func matchesSearch(info ProcessInfo, q string) bool {
 		strings.Contains(strings.ToLower(info.User), q)
 }
 
-func buildProcessInfo(p *process.Process, now time.Time) (ProcessInfo, bool) {
-	pid := p.Pid
-
-	name, _ := p.Name()
-	if name == "" {
-		name = "unknown"
+func describe(p *process.Process, cpuPercent float64) ProcessInfo {
+	info := ProcessInfo{PID: p.Pid, CPUPercent: cpuPercent}
+	// Fields a process does not allow to read stay empty.
+	info.Name, _ = p.Name()
+	info.User, _ = p.Username()
+	info.MemoryPercent, _ = p.MemoryPercent()
+	info.Threads, _ = p.NumThreads()
+	info.Cmdline, _ = p.Cmdline()
+	info.Executable, _ = p.Exe()
+	if status, _ := p.Status(); len(status) > 0 {
+		info.Status = status[0]
 	}
-
-	ppid, _ := p.Ppid()
-	user, _ := p.Username()
-	statusSlice, _ := p.Status()
-	status := ""
-	if len(statusSlice) > 0 {
-		status = statusSlice[0]
+	if memory, _ := p.MemoryInfo(); memory != nil {
+		info.RSSBytes = memory.RSS
 	}
-
-	cpuPercent, _ := p.CPUPercent()
-	memPercent, _ := p.MemoryPercent()
-	memInfo, _ := p.MemoryInfo()
-	threads, _ := p.NumThreads()
-	cmdline, _ := p.Cmdline()
-	exe, _ := p.Exe()
-	createTimeMs, _ := p.CreateTime()
-
-	var rss, vms uint64
-	if memInfo != nil {
-		rss = memInfo.RSS
-		vms = memInfo.VMS
+	if started, _ := p.CreateTime(); started > 0 {
+		info.UptimeSec = max(0, int64(time.Since(time.UnixMilli(started)).Seconds()))
 	}
-
-	createTime := time.UnixMilli(createTimeMs)
-	uptimeSec := int64(0)
-	if !createTime.IsZero() && createTime.Before(now) {
-		uptimeSec = int64(now.Sub(createTime).Seconds())
-	}
-
-	return ProcessInfo{
-		PID:           pid,
-		PPID:          ppid,
-		Name:          name,
-		User:          user,
-		Status:        status,
-		CPUPercent:    cpuPercent,
-		MemoryPercent: memPercent,
-		RSSBytes:      rss,
-		VMSBytes:      vms,
-		Threads:       threads,
-		Cmdline:       cmdline,
-		Executable:    exe,
-		CreateTime:    createTimeMs,
-		UptimeSec:     uptimeSec,
-		IsCritical:    isCriticalProcess(pid, name, cmdline),
-		ServiceName:   detectServiceName(name, cmdline),
-	}, true
+	info.IsCritical = isCriticalProcess(info.PID, info.Name, info.Cmdline)
+	info.ServiceName = detectServiceName(info.Cmdline)
+	return info
 }
 
-func sortProcesses(items []ProcessInfo, sortBy, dir string) {
-	desc := strings.ToLower(dir) != "asc"
-
-	var less func(i, j int) bool
-
-	switch strings.ToLower(sortBy) {
+func sortProcesses(items []ProcessInfo, by, dir string) {
+	ascending := func(a, b ProcessInfo) int { return cmp.Compare(a.CPUPercent, b.CPUPercent) }
+	switch by {
 	case "memory":
-		less = func(i, j int) bool { return items[i].RSSBytes > items[j].RSSBytes }
+		ascending = func(a, b ProcessInfo) int { return cmp.Compare(a.RSSBytes, b.RSSBytes) }
 	case "name":
-		less = func(i, j int) bool { return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name) }
+		ascending = func(a, b ProcessInfo) int {
+			return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+		}
 	case "pid":
-		less = func(i, j int) bool { return items[i].PID < items[j].PID }
+		ascending = func(a, b ProcessInfo) int { return cmp.Compare(a.PID, b.PID) }
 	case "uptime":
-		less = func(i, j int) bool { return items[i].UptimeSec > items[j].UptimeSec }
-	default:
-		less = func(i, j int) bool { return items[i].CPUPercent > items[j].CPUPercent }
+		ascending = func(a, b ProcessInfo) int { return cmp.Compare(a.UptimeSec, b.UptimeSec) }
 	}
 
-	sort.Slice(items, func(i, j int) bool {
-		if desc {
-			return less(i, j)
+	slices.SortFunc(items, func(a, b ProcessInfo) int {
+		order := ascending(a, b)
+		if dir != "asc" {
+			order = -order
 		}
-		return !less(i, j)
+		// Equal entries must not jump between pages.
+		return cmp.Or(order, cmp.Compare(a.PID, b.PID))
 	})
 }
 
@@ -235,63 +227,54 @@ func isCriticalProcess(pid int32, name, cmdline string) bool {
 	return false
 }
 
-func detectServiceName(name, cmdline string) string {
-	lc := strings.ToLower(cmdline)
-
-	switch {
-	case strings.Contains(lc, "jellyfin"):
-		return "jellyfin"
-	case strings.Contains(lc, "qbittorrent"):
-		return "qbittorrent"
-	case strings.Contains(lc, "sonarr"):
-		return "sonarr"
-	case strings.Contains(lc, "radarr"):
-		return "radarr"
-	case strings.Contains(lc, "prowlarr"):
-		return "prowlarr"
-	case strings.Contains(lc, "cloudflared"):
-		return "cloudflared"
-	default:
-		return name
+func detectServiceName(cmdline string) string {
+	cmdline = strings.ToLower(cmdline)
+	for _, service := range []string{"jellyfin", "qbittorrent", "sonarr", "radarr", "prowlarr", "cloudflared"} {
+		if strings.Contains(cmdline, service) {
+			return service
+		}
 	}
+	return ""
 }
 
-func SignalProcess(pid int32, action string) error {
+var (
+	ErrCritical      = errors.New("процес критичний для системи")
+	ErrNotFound      = errors.New("процесу вже немає")
+	ErrNotPermitted  = errors.New("немає прав на цей процес")
+	ErrUnknownAction = errors.New("невідома дія")
+)
+
+var signals = map[string]syscall.Signal{
+	"term": syscall.SIGTERM,
+	"kill": syscall.SIGKILL,
+	"stop": syscall.SIGSTOP,
+	"cont": syscall.SIGCONT,
+}
+
+func (s *Service) Signal(pid int32, action string) error {
+	signal, ok := signals[action]
+	if !ok {
+		return ErrUnknownAction
+	}
 	if pid <= 2 {
-		return syscall.EPERM
+		return ErrCritical
 	}
-
-	exists, err := process.PidExists(pid)
-	if err != nil || !exists {
-		return syscall.ESRCH
-	}
-
 	p, err := process.NewProcess(pid)
 	if err != nil {
-		return err
+		return ErrNotFound
 	}
-
 	name, _ := p.Name()
 	cmdline, _ := p.Cmdline()
-
 	if isCriticalProcess(pid, name, cmdline) {
-		return syscall.EPERM
+		return ErrCritical
 	}
 
-	var sig syscall.Signal
-
-	switch strings.ToLower(action) {
-	case "term":
-		sig = syscall.SIGTERM
-	case "kill":
-		sig = syscall.SIGKILL
-	case "stop":
-		sig = syscall.SIGSTOP
-	case "cont":
-		sig = syscall.SIGCONT
+	switch err := syscall.Kill(int(pid), signal); {
+	case errors.Is(err, syscall.EPERM):
+		return ErrNotPermitted
+	case errors.Is(err, syscall.ESRCH):
+		return ErrNotFound
 	default:
-		return syscall.EINVAL
+		return err
 	}
-
-	return syscall.Kill(int(pid), sig)
 }

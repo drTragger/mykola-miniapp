@@ -18,15 +18,22 @@ CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS setup_code (
 	id INTEGER PRIMARY KEY CHECK (id = 1), code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS credentials (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS credentials (id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER NOT NULL,
+	name TEXT NOT NULL DEFAULT '', last_used_at INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS sessions (
-	token_hash TEXT PRIMARY KEY, verified_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+	token_hash TEXT PRIMARY KEY, verified_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+	credential_id TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS notifications (
 	id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL,
 	title TEXT NOT NULL, body TEXT NOT NULL, url TEXT NOT NULL,
 	source TEXT NOT NULL DEFAULT '', level TEXT NOT NULL DEFAULT '', image TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS push_outbox (
+	id INTEGER PRIMARY KEY AUTOINCREMENT, endpoint TEXT NOT NULL, payload BLOB NOT NULL,
+	attempts INTEGER NOT NULL DEFAULT 0, next_attempt_ms INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS seen_downloads (
 	hash TEXT NOT NULL, completed_on INTEGER NOT NULL, PRIMARY KEY (hash, completed_on)
@@ -54,21 +61,35 @@ func Open(path string) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("create auth schema: %w", err)
 	}
-	// Databases created before these columns existed.
-	for _, column := range []string{"source", "level", "image"} {
-		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('notifications') WHERE name = ?`, column).Scan(&n); err != nil {
-			_ = db.Close()
-			return nil, err
-		}
-		if n == 0 {
-			if _, err := db.Exec(`ALTER TABLE notifications ADD COLUMN ` + column + ` TEXT NOT NULL DEFAULT ''`); err != nil {
-				_ = db.Close()
-				return nil, fmt.Errorf("add column %s: %w", column, err)
-			}
-		}
+	if err := addMissingColumns(db); err != nil {
+		_ = db.Close()
+		return nil, err
 	}
 	return db, nil
+}
+
+// addMissingColumns upgrades databases created before these columns existed.
+func addMissingColumns(db *sql.DB) error {
+	for _, c := range []struct{ table, name, definition string }{
+		{"notifications", "source", "TEXT NOT NULL DEFAULT ''"},
+		{"notifications", "level", "TEXT NOT NULL DEFAULT ''"},
+		{"notifications", "image", "TEXT NOT NULL DEFAULT ''"},
+		{"credentials", "name", "TEXT NOT NULL DEFAULT ''"},
+		{"credentials", "last_used_at", "INTEGER NOT NULL DEFAULT 0"},
+		{"sessions", "credential_id", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.name).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.name + ` ` + c.definition); err != nil {
+			return fmt.Errorf("add column %s.%s: %w", c.table, c.name, err)
+		}
+	}
+	return nil
 }
 
 // GetKV returns "" when the key is absent.

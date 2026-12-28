@@ -19,7 +19,7 @@ import (
 
 type fakeLister []qbittorrent.Torrent
 
-func (f fakeLister) ListTorrents() ([]qbittorrent.Torrent, error) { return f, nil }
+func (f fakeLister) ListTorrents(context.Context) ([]qbittorrent.Torrent, error) { return f, nil }
 
 func TestDownloadNotifications(t *testing.T) {
 	db, err := store.Open(filepath.Join(t.TempDir(), "auth.db"))
@@ -58,6 +58,10 @@ func TestDownloadNotifications(t *testing.T) {
 	expect := func(name string, want int, list fakeLister) {
 		t.Helper()
 		if err := svc.checkDownloads(context.Background(), list, []string{"films"}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond) // the first attempt runs in the background
+		if err := svc.retryDue(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		for i := 0; i < want; i++ {
@@ -142,5 +146,73 @@ func TestDownloadNotifications(t *testing.T) {
 	}
 	if left, _, _ := svc.Notifications(0, 100); len(left) != 0 {
 		t.Fatalf("delete: %v", left)
+	}
+}
+
+// A message that could not be sent before a restart is sent after it.
+func TestOutboxSurvivesRestart(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "auth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	online := false
+	delivered := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if !online {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		delivered++
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+	start := func() *Service {
+		svc, err := New(db, "admin@example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.client = srv.Client()
+		svc.retries = []time.Duration{time.Millisecond, time.Millisecond}
+		return svc
+	}
+
+	svc := start()
+	key, _ := ecdh.P256().GenerateKey(rand.Reader)
+	enc := base64.RawURLEncoding.EncodeToString
+	if err := svc.Subscribe(webpush.Subscription{Endpoint: srv.URL, Keys: webpush.Keys{
+		P256dh: enc(key.PublicKey().Bytes()), Auth: enc(make([]byte, 16)),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := svc.BroadcastWait(ctx, Message{Title: "power lost"}, 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	online = true
+	time.Sleep(5 * time.Millisecond)
+	svc = start()
+	for range 2 {
+		if err := svc.retryDue(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if delivered != 1 {
+		t.Fatalf("delivered %d times, want once", delivered)
+	}
+
+	online = false // gives up after the last retry
+	if err := svc.BroadcastWait(ctx, Message{Title: "x"}, 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		time.Sleep(3 * time.Millisecond)
+		_ = svc.retryDue(ctx)
+	}
+	var left int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM push_outbox`).Scan(&left); err != nil || left != 0 {
+		t.Fatalf("%d messages stuck in the outbox, %v", left, err)
 	}
 }

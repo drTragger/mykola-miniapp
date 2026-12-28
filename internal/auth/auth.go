@@ -157,7 +157,7 @@ func (s *Service) BeginRegistration(code string) (*protocol.CredentialCreation, 
 }
 
 // FinishRegistration stores the passkey, burns the setup code and returns a session token.
-func (s *Service) FinishRegistration(body []byte) (string, error) {
+func (s *Service) FinishRegistration(body []byte, deviceName string) (string, error) {
 	parsed, err := protocol.ParseCredentialCreationResponseBytes(body)
 	if err != nil {
 		return "", err
@@ -192,14 +192,14 @@ func (s *Service) FinishRegistration(body []byte) (string, error) {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return "", ErrBadCode
 	}
-	if _, err := tx.Exec(`INSERT INTO credentials (id, data, created_at) VALUES (?, ?, ?)`,
-		credID(cred), string(data), time.Now().Unix()); err != nil {
+	if _, err := tx.Exec(`INSERT INTO credentials (id, data, created_at, name) VALUES (?, ?, ?, ?)`,
+		credID(cred), string(data), time.Now().Unix(), deviceName); err != nil {
 		return "", err
 	}
 	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	return s.newSession()
+	return s.newSession(credID(cred))
 }
 
 func (s *Service) BeginLogin() (*protocol.CredentialAssertion, error) {
@@ -241,7 +241,7 @@ func (s *Service) FinishLogin(body []byte) (string, error) {
 	if _, err := s.db.Exec(`UPDATE credentials SET data = ? WHERE id = ?`, string(data), credID(cred)); err != nil {
 		return "", err
 	}
-	return s.newSession()
+	return s.newSession(credID(cred))
 }
 
 // Session reports whether the request carries a live session and when the
@@ -271,7 +271,7 @@ func (s *Service) SameOrigin(r *http.Request) bool {
 func (s *Service) Logout(r *http.Request) error {
 	c, err := r.Cookie(CookieName)
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // no cookie means nothing to log out
 	}
 	_, err = s.db.Exec(`DELETE FROM sessions WHERE token_hash = ?`, hash(c.Value))
 	return err
@@ -288,13 +288,16 @@ func Cookie(token string) *http.Cookie {
 	return c
 }
 
-func (s *Service) newSession() (string, error) {
+func (s *Service) newSession(credentialID string) (string, error) {
 	token, now := randomToken(), time.Now()
 	if _, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at <= ?`, now.Unix()); err != nil {
 		return "", err
 	}
-	_, err := s.db.Exec(`INSERT INTO sessions (token_hash, verified_at, expires_at) VALUES (?, ?, ?)`,
-		hash(token), now.Unix(), now.Add(SessionTTL).Unix())
+	if _, err := s.db.Exec(`UPDATE credentials SET last_used_at = ? WHERE id = ?`, now.Unix(), credentialID); err != nil {
+		return "", err
+	}
+	_, err := s.db.Exec(`INSERT INTO sessions (token_hash, verified_at, expires_at, credential_id) VALUES (?, ?, ?, ?)`,
+		hash(token), now.Unix(), now.Add(SessionTTL).Unix(), credentialID)
 	return token, err
 }
 

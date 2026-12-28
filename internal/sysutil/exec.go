@@ -1,41 +1,29 @@
+// Package sysutil holds small helpers for reading the state of the host.
 package sysutil
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
 	"time"
 )
 
-func RunCommand(timeoutSec int, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeoutSec)*time.Second)
+const commandTimeout = 3 * time.Second
+
+// RunCommand returns the trimmed output of a short command.
+func RunCommand(name string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, name, args...)
-	out, err := cmd.CombinedOutput()
-
-	if ctx.Err() == context.DeadlineExceeded {
-		return "", fmt.Errorf("command timeout")
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	text := strings.TrimSpace(string(out))
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "", fmt.Errorf("%s: timeout", name)
 	}
-
 	if err != nil {
-		return "", fmt.Errorf("%s", strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("%s: %w: %s", name, err, text)
 	}
-
-	return strings.TrimSpace(string(out)), nil
-}
-
-func RunSudoCommand(timeoutSec int, name string, args ...string) (string, error) {
-	allArgs := append([]string{"-n", name}, args...)
-	return RunCommand(timeoutSec, "sudo", allArgs...)
-}
-
-func IsServiceActive(name string) bool {
-	out, err := exec.Command("systemctl", "is-active", name).Output()
-	if err != nil {
-		return false
-	}
-
-	return strings.TrimSpace(string(out)) == "active"
+	return text, nil
 }

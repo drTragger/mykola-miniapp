@@ -5,15 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"net/http"
 	"net/url"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/drTragger/mykola-miniapp/internal/config"
 )
 
 // telegramInitDataMaxAge limits how long leaked init data stays usable.
@@ -23,34 +19,7 @@ type telegramInitDataUser struct {
 	ID int64 `json:"id"`
 }
 
-func telegramAuthMiddleware(cfg config.Config, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cfg.Debug.AllowDevBypass && r.Header.Get("X-Debug-Dev-Access") == "1" {
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		initData := r.Header.Get("X-Telegram-Init-Data")
-		if initData == "" {
-			http.Error(w, "missing telegram init data", http.StatusUnauthorized)
-			return
-		}
-
-		userID, ok := validateTelegramInitData(initData, cfg.Telegram.Token)
-		if !ok {
-			http.Error(w, "invalid telegram init data", http.StatusUnauthorized)
-			return
-		}
-
-		if !slices.Contains(cfg.Telegram.AdminIDs, userID) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-
-		next.ServeHTTP(w, r)
-	})
-}
-
+// validateTelegramInitData checks the signature Telegram adds to the page parameters.
 func validateTelegramInitData(initDataRaw string, botToken string) (int64, bool) {
 	// Without a token the signing key is public knowledge, so anyone could forge the data.
 	if botToken == "" {

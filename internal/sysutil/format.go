@@ -6,44 +6,29 @@ import (
 )
 
 func HumanBytes(v uint64) string {
-	const unit = 1024
-	if v < unit {
+	if v < 1024 {
 		return fmt.Sprintf("%d B", v)
 	}
-
-	div, exp := uint64(unit), 0
-	for n := v / unit; n >= unit; n /= unit {
-		div *= unit
-		exp++
+	units := []string{"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
+	value, unit := float64(v)/1024, 0
+	for value >= 1024 {
+		value /= 1024
+		unit++
 	}
-
-	value := float64(v) / float64(div)
-	suffixes := []string{"KiB", "MiB", "GiB", "TiB"}
-	return fmt.Sprintf("%.2f %s", value, suffixes[exp])
+	return fmt.Sprintf("%.2f %s", value, units[unit])
 }
 
-func HumanizeDurationShort(d time.Duration) string {
-	if d < 0 {
+func HumanDuration(d time.Duration) string {
+	switch {
+	case d < 0:
 		return "н/д"
+	case d < time.Minute:
+		return fmt.Sprintf("%dс", int(d.Seconds()))
+	case d < time.Hour:
+		return fmt.Sprintf("%dхв", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dг %dхв", int(d.Hours()), int(d.Minutes())%60)
+	default:
+		return fmt.Sprintf("%dд %dг", int(d.Hours())/24, int(d.Hours())%24)
 	}
-
-	seconds := int(d.Seconds())
-	if seconds < 60 {
-		return fmt.Sprintf("%dс", seconds)
-	}
-
-	minutes := seconds / 60
-	if minutes < 60 {
-		return fmt.Sprintf("%dхв", minutes)
-	}
-
-	hours := minutes / 60
-	minutes = minutes % 60
-	if hours < 24 {
-		return fmt.Sprintf("%dг %dхв", hours, minutes)
-	}
-
-	days := hours / 24
-	hours = hours % 24
-	return fmt.Sprintf("%dд %dг", days, hours)
 }

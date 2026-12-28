@@ -1,9 +1,9 @@
+// Package config reads config.toml.
 package config
 
 import (
-	"log"
+	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/BurntSushi/toml"
 )
@@ -37,38 +37,27 @@ type Config struct {
 	} `toml:"push"`
 
 	Debug struct {
+		// AllowDevBypass lets "npm run dev" on this machine in without a passkey.
 		AllowDevBypass bool `toml:"allow_dev_bypass"`
-	}
+	} `toml:"debug"`
 }
 
-var (
-	loadOnce sync.Once
-	cached   Config
-)
+// Load reads the file and fills in defaults.
+func Load(path string) (Config, error) {
+	var c Config
+	if _, err := toml.DecodeFile(path, &c); err != nil {
+		return c, fmt.Errorf("load config: %w", err)
+	}
+	c.Auth.Origin = strings.TrimRight(c.Auth.Origin, "/")
+	setDefault(&c.App.Addr, ":8090")
+	setDefault(&c.Auth.Origin, "http://localhost:5173")
+	setDefault(&c.Push.Subject, "admin@example.com")
+	setDefault(&c.QBittorrent.BaseURL, "http://127.0.0.1:8080")
+	return c, nil
+}
 
-func Load() Config {
-	loadOnce.Do(func() {
-		if _, err := toml.DecodeFile("config.toml", &cached); err != nil {
-			log.Fatal("failed to load config.toml: ", err)
-		}
-
-		if cached.App.Addr == "" {
-			cached.App.Addr = ":8090"
-		}
-
-		cached.Auth.Origin = strings.TrimRight(cached.Auth.Origin, "/")
-		if cached.Auth.Origin == "" {
-			cached.Auth.Origin = "http://localhost:5173"
-		}
-
-		if cached.Push.Subject == "" {
-			cached.Push.Subject = "admin@example.com"
-		}
-
-		if cached.QBittorrent.BaseURL == "" {
-			cached.QBittorrent.BaseURL = "http://127.0.0.1:8080"
-		}
-	})
-
-	return cached
+func setDefault(field *string, value string) {
+	if *field == "" {
+		*field = value
+	}
 }

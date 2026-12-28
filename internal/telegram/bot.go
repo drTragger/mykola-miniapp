@@ -1,3 +1,4 @@
+// Package telegram runs the fallback bot with power commands.
 package telegram
 
 import (

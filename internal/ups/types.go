@@ -1,14 +1,14 @@
 package ups
 
+import "time"
+
 type Response struct {
-	OK            bool     `json:"ok"`
-	CollectedAt   string   `json:"collectedAt,omitempty"`
-	Data          Snapshot `json:"data"`
-	Error         string   `json:"error,omitempty"`
-	Stale         bool     `json:"stale"`
-	LastSuccessAt string   `json:"lastSuccessAt,omitempty"`
-	HasData       bool     `json:"hasData"`
-	Status        Status   `json:"status"`
+	CollectedAt   time.Time `json:"collectedAt"`
+	LastSuccessAt time.Time `json:"lastSuccessAt"`
+	Data          Snapshot  `json:"data"`
+	Stale         bool      `json:"stale"`
+	HasData       bool      `json:"hasData"`
+	Status        Status    `json:"status"`
 }
 
 type Snapshot struct {
@@ -46,31 +46,8 @@ type Snapshot struct {
 	Cells []CellStatus `json:"cells"`
 }
 
-type BatteryResponse struct {
-	OK             bool   `json:"ok"`
-	CollectedAt    string `json:"collectedAt,omitempty"`
-	BatteryPercent int    `json:"batteryPercent,omitempty"`
-	Error          string `json:"error,omitempty"`
-	Stale          bool   `json:"stale"`
-	LastSuccessAt  string `json:"lastSuccessAt,omitempty"`
-	Offline        bool   `json:"offline"`
-	StatusCode     string `json:"statusCode,omitempty"`
-	StatusLevel    string `json:"statusLevel,omitempty"`
-}
-
-type HistoryPoint struct {
-	Timestamp      int64  `json:"timestamp"`
-	BatteryPercent int    `json:"batteryPercent"`
-	CellDeltaMV    int    `json:"cellDeltaMv"`
-	Cell1MV        int    `json:"cell1Mv"`
-	Cell2MV        int    `json:"cell2Mv"`
-	Cell3MV        int    `json:"cell3Mv"`
-	Cell4MV        int    `json:"cell4Mv"`
-	Time           string `json:"time"`
-}
-
-type HistoryResponse struct {
-	OK     bool           `json:"ok"`
-	Points []HistoryPoint `json:"points"`
-	Error  string         `json:"error,omitempty"`
+// Battery is the short form for the header. Percent is null when the UPS cannot be read.
+type Battery struct {
+	Percent *int `json:"batteryPercent"`
+	Offline bool `json:"offline"`
 }

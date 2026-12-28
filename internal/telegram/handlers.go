@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"log"
+	"slices"
 	"time"
 
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
@@ -25,7 +26,7 @@ func handleMessage(bot *tgbotapi.BotAPI, cfg config.Config, msg *tgbotapi.Messag
 		return
 	}
 
-	if !IsAdminUser(cfg, msg.From.ID) {
+	if msg.From == nil || !slices.Contains(cfg.Telegram.AdminIDs, msg.From.ID) {
 		send(bot, msg.Chat.ID, "⛔ Немає доступу")
 		return
 	}

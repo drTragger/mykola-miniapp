@@ -1,9 +1,10 @@
 package ups
 
 import (
+	"errors"
 	"fmt"
-	"os/exec"
-	"strings"
+	"io/fs"
+	"syscall"
 )
 
 // Levels, ordered by severity (see severityRank).
@@ -33,11 +34,10 @@ const (
 	CodeBadData        = "bad_data"
 	CodeUPSOff         = "ups_off" // controller answers, but battery/charger chips are inactive and all readings are zero
 
-	CodeOffline        = "offline"           // controller does not answer on I2C
-	CodeBusUnavailable = "i2c_unavailable"   // /dev/i2c-N missing or not accessible
-	CodeTimeout        = "i2c_timeout"       // controller answers too slowly / bus stuck
-	CodeNoTools        = "i2c_tools_missing" // i2cget not installed
-	CodeReadError      = "read_error"        // anything else
+	CodeOffline        = "offline"         // controller does not answer on I2C
+	CodeBusUnavailable = "i2c_unavailable" // /dev/i2c-N missing or not accessible
+	CodeTimeout        = "i2c_timeout"     // controller answers too slowly / bus stuck
+	CodeReadError      = "read_error"      // anything else
 )
 
 const (
@@ -85,27 +85,12 @@ func severityRank(level string) int {
 
 // classifyReadError maps an I2C read failure to a status code.
 func classifyReadError(err error) string {
-	if err == nil {
-		return CodeReadError
-	}
-
-	if _, lookErr := exec.LookPath("i2cget"); lookErr != nil {
-		return CodeNoTools
-	}
-
-	msg := strings.ToLower(err.Error())
-
 	switch {
-	case strings.Contains(msg, "/dev/i2c") &&
-		(strings.Contains(msg, "no such file") || strings.Contains(msg, "permission denied")):
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, fs.ErrPermission):
 		return CodeBusUnavailable
-	case strings.Contains(msg, "timeout"):
+	case errors.Is(err, syscall.ETIMEDOUT), errors.Is(err, syscall.EAGAIN):
 		return CodeTimeout
-	case strings.Contains(msg, "read failed"),
-		strings.Contains(msg, "remote i/o"),
-		strings.Contains(msg, "input/output"),
-		strings.Contains(msg, "no such device"),
-		strings.Contains(msg, "write failed"):
+	case errors.Is(err, syscall.EREMOTEIO), errors.Is(err, syscall.ENXIO), errors.Is(err, syscall.EIO):
 		return CodeOffline
 	default:
 		return CodeReadError
@@ -118,11 +103,7 @@ func faultStatus(code string) Status {
 	case CodeBusUnavailable:
 		return Status{Code: code, Level: LevelError,
 			Title:   "Шина I2C недоступна",
-			Message: fmt.Sprintf("Не вдалося відкрити шину I2C-%d. Перевірте, що I2C увімкнено (raspi-config) і сервіс має доступ до групи i2c.", upsI2CBus)}
-	case CodeNoTools:
-		return Status{Code: code, Level: LevelError,
-			Title:   "Не встановлено i2c-tools",
-			Message: "Для читання UPS потрібна утиліта i2cget (пакет i2c-tools)."}
+			Message: fmt.Sprintf("Не вдалося відкрити %s. Перевірте, що I2C увімкнено (raspi-config) і сервіс має доступ до групи i2c.", i2cDevice)}
 	case CodeTimeout:
 		return Status{Code: code, Level: LevelError,
 			Title:   "UPS не встигає відповідати",
@@ -134,7 +115,7 @@ func faultStatus(code string) Status {
 	default:
 		return Status{Code: CodeOffline, Level: LevelOffline,
 			Title:   "UPS не підʼєднано або вимкнено",
-			Message: fmt.Sprintf("Контролер UPS (I2C 0x%s) не відповідає. Схоже, Raspberry Pi живиться напряму, а UPS вимкнено, відʼєднано або не отримує живлення. Дані недоступні.", strings.TrimPrefix(upsI2CAddr, "0x"))}
+			Message: fmt.Sprintf("Контролер UPS (I2C 0x%x) не відповідає. Схоже, Raspberry Pi живиться напряму, а UPS вимкнено, відʼєднано або не отримує живлення. Дані недоступні.", upsAddress)}
 	}
 }
 

@@ -95,7 +95,8 @@ func (s *Service) Unsubscribe(endpoint string) error {
 	return err
 }
 
-// Broadcast saves the message to the inbox and starts delivery to every subscribed device, retrying temporary failures.
+// Broadcast saves the message to the inbox and starts delivery to every subscribed device.
+// Run repeats temporary failures.
 func (s *Service) Broadcast(ctx context.Context, msg Message) error {
 	_, err := s.broadcast(ctx, msg)
 	return err
@@ -122,7 +123,6 @@ func (s *Service) BroadcastWait(ctx context.Context, msg Message, timeout time.D
 
 // broadcast returns a group that completes once every device was tried once.
 func (s *Service) broadcast(ctx context.Context, msg Message) (*sync.WaitGroup, error) {
-	attempts := &sync.WaitGroup{}
 	payload, err := json.Marshal(msg)
 	if err != nil {
 		return nil, err
@@ -130,46 +130,15 @@ func (s *Service) broadcast(ctx context.Context, msg Message) (*sync.WaitGroup, 
 	if err := s.record(msg); err != nil {
 		log.Printf("save notification: %v", err)
 	}
-	rows, err := s.db.Query(`SELECT data FROM push_subscriptions`)
+	jobs, err := s.enqueue(payload)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var data string
-		var sub webpush.Subscription
-		if err := rows.Scan(&data); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(data), &sub); err != nil {
-			return nil, err
-		}
-		attempts.Add(1)
-		go s.deliver(ctx, sub, payload, attempts.Done)
+	attempts := &sync.WaitGroup{}
+	for _, job := range jobs {
+		attempts.Go(func() { s.attempt(ctx, job) })
 	}
-	return attempts, rows.Err()
-}
-
-func (s *Service) deliver(ctx context.Context, sub webpush.Subscription, payload []byte, attempted func()) {
-	for attempt := 0; ; attempt++ {
-		retry, err := s.send(ctx, sub, payload)
-		if attempt == 0 {
-			attempted()
-		}
-		if err == nil {
-			return
-		}
-		log.Printf("push delivery failed (attempt %d): %v", attempt+1, err)
-		if !retry || attempt >= len(s.retries) {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(s.retries[attempt]):
-		}
-	}
+	return attempts, nil
 }
 
 func (s *Service) send(ctx context.Context, sub webpush.Subscription, payload []byte) (retry bool, err error) {

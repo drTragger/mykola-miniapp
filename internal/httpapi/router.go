@@ -1,129 +1,79 @@
+// Package httpapi serves the page and its JSON API.
 package httpapi
 
 import (
 	"context"
-	"io"
 	"io/fs"
-	"log"
 	"net/http"
-	"runtime/debug"
-	"strings"
 	"time"
 
 	"github.com/drTragger/mykola-miniapp/internal/auth"
 	"github.com/drTragger/mykola-miniapp/internal/config"
+	"github.com/drTragger/mykola-miniapp/internal/metrics"
+	"github.com/drTragger/mykola-miniapp/internal/processes"
 	"github.com/drTragger/mykola-miniapp/internal/push"
-	"github.com/drTragger/mykola-miniapp/internal/web"
+	"github.com/drTragger/mykola-miniapp/internal/system"
+	"github.com/drTragger/mykola-miniapp/internal/ups"
 )
 
-func NewRouter(cfg config.Config, authSvc *auth.Service, pushSvc *push.Service, hookToken string) (http.Handler, error) {
+type Deps struct {
+	Config    config.Config
+	Auth      *auth.Service
+	Push      *push.Service
+	Metrics   *metrics.Service
+	System    *system.Service
+	UPS       *ups.Service
+	Processes *processes.Service
+	Torrents  TorrentClient
+	HookToken string
+	Files     fs.FS // the built page
+}
 
-	staticFiles, err := web.StaticFS()
+func NewRouter(d Deps) (http.Handler, error) {
+	static, err := staticHandler(d.Files)
 	if err != nil {
 		return nil, err
 	}
-
-	fileServer := http.FileServer(http.FS(staticFiles))
+	a := access{auth: d.Auth, cfg: d.Config}
 
 	mux := http.NewServeMux()
-	apiMux := http.NewServeMux()
+	mux.Handle("GET /", static)
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) { writeOK(w) })
+	registerAuthRoutes(mux, d.Auth, a)
 
-	mux.HandleFunc("/api/health", healthHandler)
+	owner := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, a.owner(h)) }
+	owner("GET /api/metrics", snapshot(d.Metrics.Snapshot))
+	owner("GET /api/metrics/history", historyHandler(d.Metrics.History))
+	owner("GET /api/ups", snapshot(d.UPS.Snapshot))
+	owner("GET /api/ups/battery", snapshot(d.UPS.Battery))
+	owner("GET /api/ups/history", historyHandler(d.UPS.History))
+	owner("GET /api/system", snapshot(d.System.Snapshot))
+	owner("GET /api/vpn/summary", snapshot(d.System.VPNSummary))
+	owner("GET /api/processes", listProcesses(d.Processes))
+	owner("GET /api/qbittorrent/torrents", listTorrents(d.Torrents))
+	owner("GET /api/qbittorrent/torrents/{hash}/peers", listPeers(d.Torrents))
+	owner("POST /api/qbittorrent/torrents/pause", torrentsAction(func(ctx context.Context, req torrentsRequest) error {
+		return d.Torrents.Pause(ctx, req.Hashes)
+	}))
+	owner("POST /api/qbittorrent/torrents/resume", torrentsAction(func(ctx context.Context, req torrentsRequest) error {
+		return d.Torrents.Resume(ctx, req.Hashes)
+	}))
+	registerPushRoutes(owner, d.Push)
+	registerInboxRoutes(owner, d.Push)
 
-	apiMux.HandleFunc("/api/metrics", metricsHandler)
-	apiMux.HandleFunc("/api/metrics/history", metricsHistoryHandler)
-	apiMux.HandleFunc("/api/ups", upsHandler)
-	apiMux.HandleFunc("/api/ups/battery", upsBatteryHandler)
-	apiMux.HandleFunc("/api/ups/history", upsHistoryHandler)
-	apiMux.HandleFunc("/api/system", systemHandler)
-	apiMux.HandleFunc("/api/vpn/summary", vpnSummaryHandler)
-	apiMux.HandleFunc("/api/processes", handleProcessesList)
-	apiMux.HandleFunc("/api/processes/", handleProcessAction)
+	mux.Handle("POST /api/power", a.fresh(powerHandler))
+	mux.Handle("POST /api/processes/{pid}/action", a.fresh(signalProcess(d.Processes)))
+	mux.Handle("POST /api/qbittorrent/torrents/delete", a.fresh(torrentsAction(func(ctx context.Context, req torrentsRequest) error {
+		return d.Torrents.Delete(ctx, req.Hashes, req.DeleteFiles)
+	})))
 
-	qbHandler, err := newQBittorrentHandler()
-	if err != nil {
-		return nil, err
-	}
-
-	apiMux.HandleFunc("/api/qbittorrent/torrents", qbHandler.list)
-	apiMux.HandleFunc("/api/qbittorrent/torrents/pause", qbHandler.pause)
-	apiMux.HandleFunc("/api/qbittorrent/torrents/resume", qbHandler.resume)
-	apiMux.HandleFunc("/api/qbittorrent/torrents/delete", qbHandler.delete)
-	apiMux.HandleFunc("/api/qbittorrent/torrents/", func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/peers") {
-			qbHandler.getTorrentPeers(w, r)
-			return
-		}
-
-		http.NotFound(w, r)
-	})
-
-	mux.Handle("/api/power", powerAuth(authSvc, cfg, http.HandlerFunc(powerHandler)))
-	mux.Handle("/api/", ownerAuth(authSvc, cfg, apiMux))
-	registerAuthRoutes(mux, authSvc)
-	registerPushRoutes(apiMux, pushSvc)
-	registerInboxRoutes(apiMux, pushSvc)
 	// These may announce an imminent shutdown, so wait for the push to leave the host.
 	deliver := func(ctx context.Context, m push.Message) error {
-		return pushSvc.BroadcastWait(ctx, m, 4*time.Second)
+		return d.Push.BroadcastWait(ctx, m, 4*time.Second)
 	}
-	mux.Handle("POST /api/hooks/ups", textHook(hookToken, "ups", deliver))
-	mux.Handle("POST /api/hooks/system", textHook(hookToken, "system", deliver))
-	mux.Handle("POST /api/hooks/{source}", hooksHandler(hookToken, pushSvc.Broadcast))
-	mux.Handle("/assets/", fileServer)
+	mux.Handle("POST /api/hooks/ups", textHook(d.HookToken, "ups", deliver))
+	mux.Handle("POST /api/hooks/system", textHook(d.HookToken, "system", deliver))
+	mux.Handle("POST /api/hooks/{source}", hooksHandler(d.HookToken, d.Push.Broadcast))
 
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		path := strings.TrimPrefix(r.URL.Path, "/")
-
-		if path == "" || path == "index.html" {
-			serveIndex(w, staticFiles)
-			return
-		}
-
-		// Root-level PWA files: sw.js, manifest, icons.
-		if info, err := fs.Stat(staticFiles, path); err == nil && !info.IsDir() {
-			w.Header().Set("Cache-Control", "no-cache")
-			if strings.HasSuffix(path, ".webmanifest") {
-				w.Header().Set("Content-Type", "application/manifest+json")
-			}
-			fileServer.ServeHTTP(w, r)
-			return
-		}
-
-		serveIndex(w, staticFiles)
-	})
-
-	return recoverMiddleware(logRequests(mux)), nil
-}
-
-func serveIndex(w http.ResponseWriter, staticFiles fs.FS) {
-	file, err := staticFiles.Open("index.html")
-	if err != nil {
-		http.Error(w, "index.html not found", http.StatusInternalServerError)
-		return
-	}
-	defer file.Close()
-
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = io.Copy(w, file)
-}
-
-func logRequests(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.Printf("%s %s %s", r.Method, r.URL.Path, r.RemoteAddr)
-		next.ServeHTTP(w, r)
-	})
-}
-
-func recoverMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() {
-			if rec := recover(); rec != nil {
-				log.Printf("panic in %s %s: %v\n%s", r.Method, r.URL.Path, rec, debug.Stack())
-				http.Error(w, "internal server error", http.StatusInternalServerError)
-			}
-		}()
-		next.ServeHTTP(w, r)
-	})
+	return recoverPanics(logRequests(securityHeaders(mux))), nil
 }

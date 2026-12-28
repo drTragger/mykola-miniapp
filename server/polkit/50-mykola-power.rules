@@ -1,0 +1,12 @@
+// Lets the web app, which runs as mykola without root rights, shut down and reboot the host.
+polkit.addRule(function (action, subject) {
+  var allowed = [
+    "org.freedesktop.login1.power-off",
+    "org.freedesktop.login1.power-off-multiple-sessions",
+    "org.freedesktop.login1.reboot",
+    "org.freedesktop.login1.reboot-multiple-sessions"
+  ];
+  if (subject.user === "mykola" && allowed.indexOf(action.id) !== -1) {
+    return polkit.Result.YES;
+  }
+});

@@ -2,76 +2,35 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	webpush "github.com/SherClockHolmes/webpush-go"
 
 	"github.com/drTragger/mykola-miniapp/internal/auth"
-	"github.com/drTragger/mykola-miniapp/internal/config"
 	"github.com/drTragger/mykola-miniapp/internal/push"
 )
 
 const (
-	maxAuthBody   = 64 << 10
 	inboxPageSize = 30
-	// Shutdown and reboot need a passkey check this recent.
-	powerPasskeyMaxAge = 5 * time.Minute
+	// Attempts to sign in per client and minute.
+	authRateLimit = 30
 )
 
-type apiError struct {
-	Error string `json:"error"`
-}
+func registerAuthRoutes(mux *http.ServeMux, svc *auth.Service, a access) {
+	limiter := newRateLimiter(authRateLimit, time.Minute)
 
-// ownerAuth accepts a passkey session, otherwise falls back to the Telegram check.
-func ownerAuth(svc *auth.Service, cfg config.Config, next http.Handler) http.Handler {
-	telegram := telegramAuthMiddleware(cfg, next)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := svc.Session(r); !ok {
-			telegram.ServeHTTP(w, r)
-			return
-		}
-		if !svc.SameOrigin(r) {
-			writeJSON(w, http.StatusForbidden, apiError{"bad origin"})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func powerAuth(svc *auth.Service, cfg config.Config, next http.Handler) http.Handler {
-	telegram := strictAdminAuth(cfg, next)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		verifiedAt, ok := svc.Session(r)
-		if !ok {
-			telegram.ServeHTTP(w, r)
-			return
-		}
-		if !svc.SameOrigin(r) {
-			writeJSON(w, http.StatusForbidden, powerResponse{Error: "bad origin"})
-			return
-		}
-		if time.Since(verifiedAt) > powerPasskeyMaxAge {
-			writeJSON(w, http.StatusForbidden, powerResponse{Error: "passkey confirmation required"})
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func registerAuthRoutes(mux *http.ServeMux, svc *auth.Service) {
 	mux.HandleFunc("GET /api/auth/status", func(w http.ResponseWriter, r *http.Request) {
 		_, ok := svc.Session(r)
-		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]bool{"authenticated": ok})
 	})
 
-	mux.HandleFunc("POST /api/auth/register/begin", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/auth/register/begin", limiter.wrap(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Code string `json:"code"`
 		}
@@ -84,69 +43,113 @@ func registerAuthRoutes(mux *http.ServeMux, svc *auth.Service) {
 			return
 		}
 		writeJSON(w, http.StatusOK, options)
-	})
+	}))
 
-	mux.HandleFunc("POST /api/auth/login/begin", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/auth/login/begin", limiter.wrap(func(w http.ResponseWriter, r *http.Request) {
 		options, err := svc.BeginLogin()
 		if err != nil {
 			authFailed(w, "login begin", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, options)
-	})
+	}))
 
-	finish := func(name string, fn func([]byte) (string, error)) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxAuthBody))
+	finish := func(name string, fn func([]byte, *http.Request) (string, error)) http.HandlerFunc {
+		return limiter.wrap(func(w http.ResponseWriter, r *http.Request) {
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxJSONBody))
 			if err != nil {
-				writeJSON(w, http.StatusBadRequest, apiError{"invalid body"})
+				writeError(w, http.StatusBadRequest, "invalid body")
 				return
 			}
-			token, err := fn(body)
+			token, err := fn(body, r)
 			if err != nil {
 				authFailed(w, name, err)
 				return
 			}
 			http.SetCookie(w, auth.Cookie(token))
-			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-		}
+			writeOK(w)
+		})
 	}
-	mux.HandleFunc("POST /api/auth/register/finish", finish("register finish", svc.FinishRegistration))
-	mux.HandleFunc("POST /api/auth/login/finish", finish("login finish", svc.FinishLogin))
+	mux.HandleFunc("POST /api/auth/register/finish", finish("register finish", func(body []byte, r *http.Request) (string, error) {
+		return svc.FinishRegistration(body, deviceName(r.UserAgent()))
+	}))
+	mux.HandleFunc("POST /api/auth/login/finish", finish("login finish", func(body []byte, _ *http.Request) (string, error) {
+		return svc.FinishLogin(body)
+	}))
 
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
 		if !svc.SameOrigin(r) {
-			writeJSON(w, http.StatusForbidden, apiError{"bad origin"})
+			writeError(w, http.StatusForbidden, "bad origin")
 			return
 		}
 		if err := svc.Logout(r); err != nil {
 			log.Printf("logout: %v", err)
-			writeJSON(w, http.StatusInternalServerError, apiError{"logout failed"})
+			writeError(w, http.StatusInternalServerError, "logout failed")
 			return
 		}
 		http.SetCookie(w, auth.Cookie(""))
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeOK(w)
 	})
+
+	mux.Handle("GET /api/auth/devices", a.owner(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		devices, err := svc.Devices(r)
+		if err != nil {
+			serverError(w, "devices", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"devices": devices})
+	})))
+	mux.Handle("DELETE /api/auth/devices/{id}", a.fresh(func(w http.ResponseWriter, r *http.Request) {
+		switch err := svc.RemoveDevice(r.PathValue("id")); {
+		case err == nil:
+			writeOK(w)
+		case errors.Is(err, auth.ErrLastDevice):
+			writeError(w, http.StatusConflict, "Це останній passkey, без нього не вийде увійти")
+		case errors.Is(err, auth.ErrUnknownDevice):
+			writeError(w, http.StatusNotFound, "Такого passkey вже немає")
+		default:
+			serverError(w, "remove device", err)
+		}
+	}))
+	mux.Handle("POST /api/auth/logout-others", a.fresh(func(w http.ResponseWriter, r *http.Request) {
+		if err := svc.LogoutOthers(r); err != nil {
+			serverError(w, "logout others", err)
+			return
+		}
+		writeOK(w)
+	}))
 }
 
-func registerPushRoutes(mux *http.ServeMux, svc *push.Service) {
-	mux.HandleFunc("GET /api/push/key", func(w http.ResponseWriter, r *http.Request) {
+func deviceName(userAgent string) string {
+	for _, name := range []string{"iPhone", "iPad", "Android", "Macintosh", "Windows", "Linux"} {
+		if strings.Contains(userAgent, name) {
+			return strings.Replace(name, "Macintosh", "Mac", 1)
+		}
+	}
+	return ""
+}
+
+// register adds a route that only the owner may call.
+type register func(pattern string, h http.HandlerFunc)
+
+func registerPushRoutes(owner register, svc *push.Service) {
+	owner("GET /api/push/key", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"key": svc.PublicKey()})
 	})
 
-	mux.HandleFunc("POST /api/push/subscribe", func(w http.ResponseWriter, r *http.Request) {
+	owner("POST /api/push/subscribe", func(w http.ResponseWriter, r *http.Request) {
 		var sub webpush.Subscription
 		if !readJSON(w, r, &sub) {
 			return
 		}
 		if err := svc.Subscribe(sub); err != nil {
-			writeJSON(w, http.StatusBadRequest, apiError{err.Error()})
+			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeOK(w)
 	})
 
-	mux.HandleFunc("POST /api/push/unsubscribe", func(w http.ResponseWriter, r *http.Request) {
+	owner("POST /api/push/unsubscribe", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Endpoint string `json:"endpoint"`
 		}
@@ -154,41 +157,41 @@ func registerPushRoutes(mux *http.ServeMux, svc *push.Service) {
 			return
 		}
 		if err := svc.Unsubscribe(req.Endpoint); err != nil {
-			writeJSON(w, http.StatusInternalServerError, apiError{err.Error()})
+			serverError(w, "notifications", err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeOK(w)
 	})
 
-	mux.HandleFunc("POST /api/push/test", func(w http.ResponseWriter, r *http.Request) {
+	owner("POST /api/push/test", func(w http.ResponseWriter, r *http.Request) {
 		// Delivery outlives this request, so it must not use the request context.
 		if err := svc.Broadcast(context.Background(), push.Message{
 			Title: "Mykola Hub", Body: "Сповіщення працюють 🎉", URL: "/", Tag: "test",
 			Source: "app", Level: push.LevelInfo,
 		}); err != nil {
-			writeJSON(w, http.StatusInternalServerError, apiError{err.Error()})
+			serverError(w, "notifications", err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeOK(w)
 	})
 }
 
-func registerInboxRoutes(mux *http.ServeMux, svc *push.Service) {
-	mux.HandleFunc("GET /api/notifications", func(w http.ResponseWriter, r *http.Request) {
+func registerInboxRoutes(owner register, svc *push.Service) {
+	owner("GET /api/notifications", func(w http.ResponseWriter, r *http.Request) {
 		before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
 		items, more, err := svc.Notifications(before, inboxPageSize)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, apiError{err.Error()})
+			serverError(w, "notifications", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"items": items, "hasMore": more})
 	})
 
-	mux.HandleFunc("GET /api/notifications/unread", func(w http.ResponseWriter, r *http.Request) {
+	owner("GET /api/notifications/unread", func(w http.ResponseWriter, r *http.Request) {
 		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
 		count, latest, err := svc.Unread(after)
 		if err != nil {
-			writeJSON(w, http.StatusInternalServerError, apiError{err.Error()})
+			serverError(w, "notifications", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]int64{"count": count, "latestId": latest})
@@ -202,36 +205,28 @@ func registerInboxRoutes(mux *http.ServeMux, svc *push.Service) {
 			}
 			id, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil {
-				writeJSON(w, http.StatusBadRequest, apiError{"invalid id"})
+				writeError(w, http.StatusBadRequest, "invalid id")
 				return
 			}
 			if err := fn(id); err != nil {
-				writeJSON(w, http.StatusInternalServerError, apiError{err.Error()})
+				serverError(w, "notifications", err)
 				return
 			}
-			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+			writeOK(w)
 		}
 	}
-	mux.HandleFunc("DELETE /api/notifications/{id}", remove("id", svc.DeleteNotification))
-	mux.HandleFunc("DELETE /api/notifications", remove("upTo", svc.ClearNotifications))
-}
-
-func readJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAuthBody)).Decode(dst); err != nil {
-		writeJSON(w, http.StatusBadRequest, apiError{"invalid body"})
-		return false
-	}
-	return true
+	owner("DELETE /api/notifications/{id}", remove("id", svc.DeleteNotification))
+	owner("DELETE /api/notifications", remove("upTo", svc.ClearNotifications))
 }
 
 func authFailed(w http.ResponseWriter, step string, err error) {
 	log.Printf("auth %s: %v", step, err)
 	switch {
 	case errors.Is(err, auth.ErrBadCode):
-		writeJSON(w, http.StatusUnauthorized, apiError{"Код неправильний або прострочений"})
+		writeError(w, http.StatusUnauthorized, "Код неправильний або прострочений")
 	case errors.Is(err, auth.ErrFlow):
-		writeJSON(w, http.StatusUnauthorized, apiError{"Спроба застаріла, повтори ще раз"})
+		writeError(w, http.StatusUnauthorized, "Спроба застаріла, повтори ще раз")
 	default:
-		writeJSON(w, http.StatusUnauthorized, apiError{"Не вдалося підтвердити passkey"})
+		writeError(w, http.StatusUnauthorized, "Не вдалося підтвердити passkey")
 	}
 }

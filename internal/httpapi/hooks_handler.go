@@ -63,7 +63,7 @@ func hooksHandler(token string, notify func(context.Context, push.Message) error
 
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r) {
-			writeJSON(w, http.StatusUnauthorized, apiError{"unauthorized"})
+			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 
@@ -92,7 +92,7 @@ func hooksHandler(token string, notify func(context.Context, push.Message) error
 		msg, ok, err := parse(json.NewDecoder(http.MaxBytesReader(w, r.Body, maxHookBody)))
 		if err != nil {
 			log.Printf("hook %s: %v", source, err)
-			writeJSON(w, http.StatusBadRequest, apiError{"invalid body"})
+			writeError(w, http.StatusBadRequest, "invalid body")
 			return
 		}
 		if ok {
@@ -104,11 +104,11 @@ func hooksHandler(token string, notify func(context.Context, push.Message) error
 			// Delivery outlives this request, so it must not use the request context.
 			if err := notify(context.Background(), msg); err != nil {
 				log.Printf("hook %s: %v", source, err)
-				writeJSON(w, http.StatusInternalServerError, apiError{"push failed"})
+				writeError(w, http.StatusInternalServerError, "push failed")
 				return
 			}
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeOK(w)
 	}
 }
 
@@ -118,23 +118,23 @@ func textHook(token, source string, notify func(context.Context, push.Message) e
 
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r) {
-			writeJSON(w, http.StatusUnauthorized, apiError{"unauthorized"})
+			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxHookBody)
 		text := strings.TrimSpace(r.PostFormValue("text"))
 		if text == "" {
-			writeJSON(w, http.StatusBadRequest, apiError{"text is required"})
+			writeError(w, http.StatusBadRequest, "text is required")
 			return
 		}
 		msg := textMessage(source, text)
 		msg.URL = "/?tab=notifications"
 		if err := notify(context.Background(), msg); err != nil {
 			log.Printf("hook text: %v", err)
-			writeJSON(w, http.StatusInternalServerError, apiError{"push failed"})
+			writeError(w, http.StatusInternalServerError, "push failed")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+		writeOK(w)
 	}
 }
 

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -30,9 +31,10 @@ func TestPasskeyFlow(t *testing.T) {
 	cfg.Telegram.Token = "123:test"
 	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux := http.NewServeMux()
-	registerAuthRoutes(mux, svc)
-	mux.Handle("/api/", ownerAuth(svc, cfg, ok))
-	mux.Handle("/api/power", powerAuth(svc, cfg, ok))
+	a := access{auth: svc, cfg: cfg}
+	registerAuthRoutes(mux, svc, a)
+	mux.Handle("/api/", a.owner(ok))
+	mux.Handle("/api/power", a.fresh(ok))
 
 	var cookie *http.Cookie
 	call := func(method, path, body, from string, want int) string {
@@ -118,4 +120,49 @@ func TestPasskeyFlow(t *testing.T) {
 	call("POST", "/api/auth/login/finish", resp, origin, 200)
 	call("POST", "/api/power", "", origin, 204)
 	call("POST", "/api/auth/login/finish", resp, origin, 401)
+
+	// Passkey management: a second passkey can be removed, the last one cannot.
+	if _, err := db.Exec(`INSERT INTO credentials (id, data, created_at, name) SELECT 'second', data, created_at, 'iPad' FROM credentials`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO sessions (token_hash, verified_at, expires_at, credential_id)
+		VALUES ('a', 0, 1e12, 'second'), ('b', 0, 1e12, 'other')`); err != nil {
+		t.Fatal(err)
+	}
+	var list struct{ Devices []auth.Device }
+	if err := json.Unmarshal([]byte(call("GET", "/api/auth/devices", "", "", 200)), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Devices) != 2 || !list.Devices[0].Current || list.Devices[1].Current || list.Devices[0].LastUsedAt == 0 {
+		t.Fatalf("devices: %+v", list.Devices)
+	}
+	sessions := func(want int) {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM sessions`).Scan(&n); err != nil || n != want {
+			t.Fatalf("%d sessions, want %d (%v)", n, want, err)
+		}
+	}
+	sessions(3)
+	call("DELETE", "/api/auth/devices/unknown", "", origin, 404)
+	call("DELETE", "/api/auth/devices/second", "", "https://evil.test", 403)
+	call("DELETE", "/api/auth/devices/second", "", origin, 200)
+	sessions(2)
+	call("DELETE", "/api/auth/devices/"+list.Devices[0].ID, "", origin, 409)
+	call("POST", "/api/auth/logout-others", "", origin, 200)
+	sessions(1)
+	call("GET", "/api/metrics", "", "", 204)
+	if _, err := db.Exec(`UPDATE sessions SET verified_at = verified_at - 600`); err != nil {
+		t.Fatal(err)
+	}
+	if body := call("POST", "/api/auth/logout-others", "", origin, 403); !strings.Contains(body, codePasskeyRequired) {
+		t.Fatalf("the page needs the code to ask for Face ID: %s", body)
+	}
+
+	cookie = nil
+	for range authRateLimit {
+		r := httptest.NewRequest("POST", "/api/auth/login/begin", nil)
+		mux.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	call("POST", "/api/auth/login/begin", "", origin, 429)
 }

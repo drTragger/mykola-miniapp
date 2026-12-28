@@ -1,0 +1,41 @@
+[Unit]
+Description=Mykola web app
+After=network.target
+
+[Service]
+User=mykola
+SupplementaryGroups=i2c
+WorkingDirectory=/home/mykola/mykola-miniapp
+ExecStart=/home/mykola/mykola-miniapp/bin/mykola-miniapp
+Restart=always
+RestartSec=3
+UMask=0077
+
+# The user may use sudo, the app may not: with NoNewPrivileges sudo does not work.
+# Shutdown and reboot are allowed by the polkit rule, root-only numbers come from mykola-hoststats.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/mykola/mykola-miniapp/storage
+InaccessiblePaths=-/home/mykola/.ssh -/home/mykola/.claude -/home/mykola/.config -/run/docker.sock
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+DevicePolicy=closed
+DeviceAllow=/dev/i2c-1 rw
+
+[Install]
+WantedBy=multi-user.target

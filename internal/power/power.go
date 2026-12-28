@@ -28,9 +28,10 @@ func Parse(s string) (Action, bool) {
 	}
 }
 
-// Run executes the action. It is a variable so tests can replace it.
+// Run executes the action. A polkit rule (server/polkit) allows it without root.
+// It is a variable so tests can replace it.
 var Run = func(a Action) error {
-	out, err := exec.Command("sudo", "-n", "systemctl", string(a)).CombinedOutput()
+	out, err := exec.Command("systemctl", "--no-ask-password", string(a)).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("systemctl %s: %w: %s", a, err, strings.TrimSpace(string(out)))
 	}

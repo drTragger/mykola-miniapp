@@ -1,16 +1,26 @@
 package system
 
+import (
+	"time"
+
+	"github.com/drTragger/mykola-miniapp/internal/sysutil"
+)
+
 type Response struct {
-	OK          bool           `json:"ok"`
-	CollectedAt string         `json:"collectedAt,omitempty"`
-	System      SystemMetrics  `json:"system"`
-	Network     NetworkMetrics `json:"network"`
-	VPN         VPNMetrics     `json:"vpn"`
-	Users       []UserSession  `json:"users"`
-	Error       string         `json:"error,omitempty"`
+	CollectedAt time.Time       `json:"collectedAt"`
+	System      Host            `json:"system"`
+	Network     sysutil.Network `json:"network"`
+	VPN         VPN             `json:"vpn"`
+	Users       []UserSession   `json:"users"`
 }
 
-type SystemMetrics struct {
+type VPNSummary struct {
+	VPNOk            bool   `json:"vpnOk"`
+	LastHandshakeAgo string `json:"lastHandshakeAgo"`
+	RouteOK          bool   `json:"routeOk"`
+}
+
+type Host struct {
 	Hostname        string  `json:"hostname"`
 	Platform        string  `json:"platform"`
 	PlatformVersion string  `json:"platformVersion"`
@@ -26,21 +36,7 @@ type SystemMetrics struct {
 	CPUFrequencyMHz float64 `json:"cpuFrequencyMHz"`
 }
 
-type NetworkMetrics struct {
-	LocalIPv4    string  `json:"localIpv4"`
-	PublicIP     string  `json:"publicIp"`
-	PingMs       float64 `json:"pingMs"`
-	RxBytesTotal uint64  `json:"rxBytesTotal"`
-	TxBytesTotal uint64  `json:"txBytesTotal"`
-	RxSpeedBps   float64 `json:"rxSpeedBps"`
-	TxSpeedBps   float64 `json:"txSpeedBps"`
-	RxTotalHuman string  `json:"rxTotalHuman"`
-	TxTotalHuman string  `json:"txTotalHuman"`
-	RxSpeedHuman string  `json:"rxSpeedHuman"`
-	TxSpeedHuman string  `json:"txSpeedHuman"`
-}
-
-type VPNMetrics struct {
+type VPN struct {
 	OK               bool           `json:"ok"`
 	ServiceOK        bool           `json:"serviceOk"`
 	WgIP             string         `json:"wgIp"`
@@ -64,11 +60,9 @@ type QBittorrentVPN struct {
 type UserSession struct {
 	Username       string `json:"username"`
 	TTY            string `json:"tty"`
-	From           string `json:"from"`
 	RemoteIP       string `json:"remoteIp"`
 	LoginAt        string `json:"loginAt"`
 	Idle           string `json:"idle"`
 	ConnectionType string `json:"connectionType"`
-	IsLocal        bool   `json:"isLocal"`
 	Location       string `json:"location"`
 }

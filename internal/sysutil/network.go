@@ -1,111 +1,135 @@
 package sysutil
 
 import (
-	"context"
 	"io"
 	"net"
 	"net/http"
-	"strings"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
 	gnet "github.com/shirou/gopsutil/v4/net"
 )
 
-var publicIPClient = &http.Client{Timeout: 2 * time.Second}
+const (
+	noAddress = "—"
 
-var (
-	publicIPMu     sync.Mutex
-	publicIPCached string
-	publicIPAt     time.Time
-	publicIPTTL    = 60 * time.Second
+	publicIPTTL        = 10 * time.Minute
+	publicIPRetryDelay = time.Minute
 )
 
-func DetectLocalIPv4() string {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return "—"
-	}
-
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-
-		for _, addr := range addrs {
-			ipNet, ok := addr.(*net.IPNet)
-			if !ok || ipNet.IP == nil {
-				continue
-			}
-
-			ip := ipNet.IP.To4()
-			if ip == nil {
-				continue
-			}
-
-			return ip.String()
-		}
-	}
-
-	return "—"
+type Network struct {
+	LocalIPv4    string  `json:"localIpv4"`
+	PublicIP     string  `json:"publicIp"`
+	PingMs       float64 `json:"pingMs"`
+	RxBytesTotal uint64  `json:"rxBytesTotal"`
+	TxBytesTotal uint64  `json:"txBytesTotal"`
+	RxSpeedBps   float64 `json:"rxSpeedBps"`
+	TxSpeedBps   float64 `json:"txSpeedBps"`
+	RxTotalHuman string  `json:"rxTotalHuman"`
+	TxTotalHuman string  `json:"txTotalHuman"`
+	RxSpeedHuman string  `json:"rxSpeedHuman"`
+	TxSpeedHuman string  `json:"txSpeedHuman"`
 }
 
-func DetectPublicIP() string {
-	publicIPMu.Lock()
-	defer publicIPMu.Unlock()
+// NetworkMonitor measures traffic between two Collect calls. Use it from one goroutine.
+type NetworkMonitor struct {
+	client *http.Client
 
-	if publicIPCached != "" && time.Since(publicIPAt) < publicIPTTL {
-		return publicIPCached
+	publicIP     string
+	publicIPNext time.Time
+
+	sampledAt time.Time
+	rx, tx    uint64
+}
+
+func NewNetworkMonitor() *NetworkMonitor {
+	return &NetworkMonitor{client: &http.Client{Timeout: 2 * time.Second}, publicIP: noAddress}
+}
+
+func (m *NetworkMonitor) Collect() Network {
+	n := Network{LocalIPv4: localIPv4()}
+
+	var wg sync.WaitGroup
+	wg.Go(func() { n.PingMs = tcpPing("1.1.1.1:443") })
+	wg.Go(func() { n.PublicIP = m.lookupPublicIP(time.Now()) })
+	if rx, tx, err := physicalTraffic(); err == nil {
+		n.RxBytesTotal, n.TxBytesTotal = rx, tx
+		n.RxSpeedBps, n.TxSpeedBps = m.speed(rx, tx, time.Now())
 	}
+	wg.Wait()
 
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://api.ipify.org", nil)
-	if err != nil {
-		return fallbackPublicIP()
+	n.RxTotalHuman, n.TxTotalHuman = HumanBytes(n.RxBytesTotal), HumanBytes(n.TxBytesTotal)
+	n.RxSpeedHuman, n.TxSpeedHuman = HumanBytes(uint64(n.RxSpeedBps))+"/s", HumanBytes(uint64(n.TxSpeedBps))+"/s"
+	return n
+}
+
+func (m *NetworkMonitor) speed(rx, tx uint64, now time.Time) (rxSpeed, txSpeed float64) {
+	elapsed := now.Sub(m.sampledAt).Seconds()
+	// Counters start over when an interface is re-created.
+	if !m.sampledAt.IsZero() && elapsed > 0 && rx >= m.rx && tx >= m.tx {
+		rxSpeed, txSpeed = float64(rx-m.rx)/elapsed, float64(tx-m.tx)/elapsed
 	}
+	m.sampledAt, m.rx, m.tx = now, rx, tx
+	return rxSpeed, txSpeed
+}
 
-	resp, err := publicIPClient.Do(req)
+// physicalTraffic sums real network cards only: VPN and container traffic
+// also passes through them and would otherwise be counted twice.
+func physicalTraffic() (rx, tx uint64, err error) {
+	counters, err := gnet.IOCounters(true)
 	if err != nil {
-		return fallbackPublicIP()
+		return 0, 0, err
+	}
+	for _, c := range counters {
+		if _, err := os.Stat(filepath.Join("/sys/class/net", c.Name, "device")); err != nil {
+			continue
+		}
+		rx += c.BytesRecv
+		tx += c.BytesSent
+	}
+	return rx, tx, nil
+}
+
+func (m *NetworkMonitor) lookupPublicIP(now time.Time) string {
+	if now.Before(m.publicIPNext) {
+		return m.publicIP
+	}
+	m.publicIPNext = now.Add(publicIPRetryDelay)
+
+	resp, err := m.client.Get("https://api.ipify.org")
+	if err != nil {
+		return m.publicIP
 	}
 	defer resp.Body.Close()
-
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64))
+	if ip := net.ParseIP(string(body)); err == nil && ip != nil {
+		m.publicIP = ip.String()
+		m.publicIPNext = now.Add(publicIPTTL)
+	}
+	return m.publicIP
+}
+
+func localIPv4() string {
+	addrs, err := net.InterfaceAddrs()
 	if err != nil {
-		return fallbackPublicIP()
+		return noAddress
 	}
-
-	ip := strings.TrimSpace(string(body))
-	if ip == "" {
-		return fallbackPublicIP()
+	for _, addr := range addrs {
+		if ipNet, ok := addr.(*net.IPNet); ok && ipNet.IP.To4() != nil && !ipNet.IP.IsLoopback() {
+			return ipNet.IP.String()
+		}
 	}
-
-	publicIPCached = ip
-	publicIPAt = time.Now()
-
-	return publicIPCached
+	return noAddress
 }
 
-func fallbackPublicIP() string {
-	if publicIPCached != "" {
-		return publicIPCached
-	}
-	return "—"
-}
-
-func MeasureTCPPing(address string) float64 {
+func tcpPing(address string) float64 {
 	start := time.Now()
-	conn, err := net.DialTimeout("tcp", address, 1500*time.Millisecond)
-	if err != nil {
+	if !IsTCPPortOpen(address, 1500*time.Millisecond) {
 		return 0
 	}
-	_ = conn.Close()
-
-	return float64(time.Since(start).Microseconds()) / 1000.0
+	return float64(time.Since(start).Microseconds()) / 1000
 }
 
 func IsTCPPortOpen(address string, timeout time.Duration) bool {
@@ -115,50 +139,4 @@ func IsTCPPortOpen(address string, timeout time.Duration) bool {
 	}
 	_ = conn.Close()
 	return true
-}
-
-type NetworkSampler struct {
-	mu           sync.Mutex
-	lastSampleAt time.Time
-	lastRxBytes  uint64
-	lastTxBytes  uint64
-}
-
-func NewNetworkSampler() *NetworkSampler {
-	return &NetworkSampler{}
-}
-
-func (s *NetworkSampler) Sample() (rxTotal, txTotal uint64, rxSpeed, txSpeed float64) {
-	stats, err := gnet.IOCounters(false)
-	if err != nil || len(stats) == 0 {
-		return 0, 0, 0, 0
-	}
-
-	rx := stats[0].BytesRecv
-	tx := stats[0].BytesSent
-	now := time.Now()
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if s.lastSampleAt.IsZero() {
-		s.lastSampleAt = now
-		s.lastRxBytes = rx
-		s.lastTxBytes = tx
-		return rx, tx, 0, 0
-	}
-
-	elapsed := now.Sub(s.lastSampleAt).Seconds()
-	if elapsed <= 0 {
-		return rx, tx, 0, 0
-	}
-
-	rxSpeed = float64(rx-s.lastRxBytes) / elapsed
-	txSpeed = float64(tx-s.lastTxBytes) / elapsed
-
-	s.lastSampleAt = now
-	s.lastRxBytes = rx
-	s.lastTxBytes = tx
-
-	return rx, tx, rxSpeed, txSpeed
 }

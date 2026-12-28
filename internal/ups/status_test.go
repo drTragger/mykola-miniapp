@@ -2,7 +2,12 @@ package ups
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func snap(f func(*rawSnapshot)) *rawSnapshot {
@@ -110,17 +115,86 @@ func TestCellStatuses(t *testing.T) {
 }
 
 func TestClassifyReadError(t *testing.T) {
-	cases := map[string]string{
-		"read VBUS voltage: read reg 0x10 failed after 3 attempts: Error: Read failed":               CodeOffline,
-		"read x: Error: Could not open file `/dev/i2c-1' or `/dev/i2c/1': No such file or directory": CodeBusUnavailable,
-		"read x: Error: Could not open file `/dev/i2c-1' or `/dev/i2c/1': Permission denied":         CodeBusUnavailable,
-		"read reg 0x10 failed after 3 attempts: command timeout":                                     CodeTimeout,
-		"parse \"zz\": strconv.ParseInt: parsing \"zz\": invalid syntax":                             CodeReadError,
-	}
-	for msg, want := range cases {
-		if got := classifyReadError(errors.New(msg)); got != want {
-			t.Errorf("%q: got %s, want %s", msg, got, want)
+	for err, want := range map[error]string{
+		syscall.EREMOTEIO: CodeOffline, syscall.ENXIO: CodeOffline,
+		syscall.ETIMEDOUT: CodeTimeout, errors.New("odd"): CodeReadError,
+		fs.ErrNotExist: CodeBusUnavailable, fs.ErrPermission: CodeBusUnavailable,
+	} {
+		if got := classifyReadError(fmt.Errorf("read register: %w", err)); got != want {
+			t.Errorf("%v: got %s, want %s", err, got, want)
 		}
+	}
+}
+
+// Bytes captured from the real board.
+func TestReadSnapshot(t *testing.T) {
+	registers := map[byte][]byte{
+		0x02: {227, 3}, 0x10: {38, 59, 174, 2, 176, 40},
+		0x20: {255, 64, 0, 255, 100, 0, 191, 18, 255, 255, 30, 0, 136, 19},
+		0x30: {64, 16, 146, 16, 214, 15, 86, 16}, 0x50: {20},
+	}
+	read := func(reg byte, buf []byte) error {
+		if registers[reg] == nil {
+			return syscall.EREMOTEIO
+		}
+		if len(registers[reg]) != len(buf) {
+			t.Fatalf("register %#x: asked for %d bytes", reg, len(buf))
+		}
+		copy(buf, registers[reg])
+		return nil
+	}
+	s, err := readSnapshot(read)
+	want := rawSnapshot{
+		CommState: 3, ChargeState: 227, VBUSVoltageMV: 15142, VBUSCurrentMA: 686, VBUSPowerMW: 10416,
+		BatteryVoltageMV: 16639, BatteryCurrentMA: -256, BatteryPercent: 100, RemainingMAh: 4799, FullCapacityMAh: 5000,
+		RemainDisMin: 65535, RemainChgMin: 30, Cell1MV: 4160, Cell2MV: 4242, Cell3MV: 4054, Cell4MV: 4182, FirmwareVersion: 20,
+	}
+	if err != nil || *s != want {
+		t.Fatalf("got %+v %v", s, err)
+	}
+	if d := s.response(time.Now()).Data; d.BatteryCurrentA != -0.256 || d.CellDeltaMV != 188 {
+		t.Errorf("converted: %+v", d)
+	}
+
+	delete(registers, 0x02) // optional
+	if s, err := readSnapshot(read); err != nil || s.HasCommState() || s.HasChargeState() {
+		t.Errorf("state registers are optional: %+v %v", s, err)
+	}
+	delete(registers, 0x30)
+	if _, err := readSnapshot(read); err == nil {
+		t.Error("cells are required")
+	}
+}
+
+func TestServiceOffline(t *testing.T) {
+	s, err := New(filepath.Join(t.TempDir(), "ups.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reading := snap(nil)
+	var failure error
+	s.read = func() (*rawSnapshot, error) { return reading, failure }
+
+	if got := s.Snapshot(); got.HasData || !got.Stale {
+		t.Errorf("before the first reading: %+v", got)
+	}
+	s.refresh()
+	if got := s.Snapshot(); !got.HasData || got.Stale || got.Status.Code != CodeOK || *s.Battery().Percent != 100 {
+		t.Errorf("healthy: %+v", got)
+	}
+	failure = syscall.EREMOTEIO
+	s.refresh()
+	if got := s.Snapshot(); !got.HasData {
+		t.Error("one failed read must not hide the data")
+	}
+	s.refresh()
+	if got := s.Snapshot(); got.HasData || got.Status.Code != CodeOffline || !s.Battery().Offline {
+		t.Errorf("offline: %+v", got)
+	}
+	reading, failure = &rawSnapshot{}, nil // switched off: all zeros
+	s.refresh()
+	if points, err := s.History(0); err != nil || len(points) != 1 || points[0].Cell1MV != 4100 {
+		t.Errorf("history: %+v %v", points, err)
 	}
 }
 

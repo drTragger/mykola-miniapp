@@ -1,0 +1,16 @@
+[Unit]
+Description=Publish disk temperature and VPN state for the Mykola web app
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mykola-hoststats.sh
+Group=mykola
+RuntimeDirectory=mykola-hoststats
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+# Runs every minute: keep "Started" and "Finished" out of the journal.
+LogLevelMax=notice
