@@ -58,6 +58,23 @@ LAST_ALERT_TS=0
 LAST_BALANCE_ALERT_TS=0
 LAST_BALANCE_DELTA_MV=0
 
+# Survives a restart of the service but not a reboot, so a restart repeats no alerts,
+# while "power is back" still arrives when the host boots after an outage.
+STATE_FILE="${STATE_FILE:-/run/mykola-upswatch.state}"
+
+save_state() {
+  echo "$VBUS_PRESENT $LAST_BALANCE_ALERT_TS $LAST_BALANCE_DELTA_MV" > "$STATE_FILE" || true
+}
+
+load_state() {
+  local vbus ts delta
+  read -r vbus ts delta 2>/dev/null < "$STATE_FILE" || return 0
+  [[ "$vbus $ts $delta" =~ ^[01]\ [0-9]+\ [0-9]+$ ]] || return 0
+  prev_vbus_present=$vbus
+  LAST_BALANCE_ALERT_TS=$ts
+  LAST_BALANCE_DELTA_MV=$delta
+}
+
 i2c_alert_ok() {
   local now
   now=$(date +%s)
@@ -227,6 +244,7 @@ low_since=0
 cell_crit_since=0
 LAST_CELL_LOW_TS=0
 LAST_LOW_SENT_FOR=-1
+[ -r "$STATE_FILE" ] && load_state
 
 log "started (bus=$I2C_BUS addr=$UPS_ADDR)"
 
@@ -318,5 +336,6 @@ while :; do
 
   prev_on_battery="$ON_BATTERY"
   prev_vbus_present="$VBUS_PRESENT"
+  save_state
   sleep "$SAMPLE_SEC"
 done
