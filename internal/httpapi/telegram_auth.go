@@ -9,10 +9,15 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/drTragger/mykola-miniapp/internal/config"
 )
+
+// telegramInitDataMaxAge limits how long leaked init data stays usable.
+const telegramInitDataMaxAge = 24 * time.Hour
 
 type telegramInitDataUser struct {
 	ID int64 `json:"id"`
@@ -37,7 +42,7 @@ func telegramAuthMiddleware(cfg config.Config, next http.Handler) http.Handler {
 			return
 		}
 
-		if len(cfg.Telegram.AdminIDs) > 0 && !slices.Contains(cfg.Telegram.AdminIDs, userID) {
+		if !slices.Contains(cfg.Telegram.AdminIDs, userID) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -47,6 +52,11 @@ func telegramAuthMiddleware(cfg config.Config, next http.Handler) http.Handler {
 }
 
 func validateTelegramInitData(initDataRaw string, botToken string) (int64, bool) {
+	// Without a token the signing key is public knowledge, so anyone could forge the data.
+	if botToken == "" {
+		return 0, false
+	}
+
 	values, err := url.ParseQuery(initDataRaw)
 	if err != nil {
 		return 0, false
@@ -93,6 +103,11 @@ func validateTelegramInitData(initDataRaw string, botToken string) (int64, bool)
 	}
 
 	if user.ID == 0 {
+		return 0, false
+	}
+
+	authUnix, err := strconv.ParseInt(values.Get("auth_date"), 10, 64)
+	if err != nil || time.Since(time.Unix(authUnix, 0)) > telegramInitDataMaxAge {
 		return 0, false
 	}
 

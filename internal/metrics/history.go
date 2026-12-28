@@ -15,6 +15,7 @@ const (
 	historySampleInterval = 5 * time.Minute
 	historyRetentionDays  = 30
 	historyDefaultLimit   = 288
+	historyMaxLimit       = 2000
 )
 
 var historyDB *sql.DB
@@ -131,6 +132,7 @@ func GetHistory(limit int) ([]HistoryPoint, error) {
 	if limit <= 0 {
 		limit = historyDefaultLimit
 	}
+	limit = min(limit, historyMaxLimit)
 
 	rows, err := historyDB.Query(`
 		SELECT collected_at, cpu_usage_percent, cpu_temp_celsius, ram_usage_percent,
