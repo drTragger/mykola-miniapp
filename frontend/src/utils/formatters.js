@@ -1,63 +1,44 @@
-export function formatPercent(value) {
-  if (typeof value !== 'number') return '—'
-  return `${value.toFixed(1)}%`
+const NO_DATA = '—'
+const isNumber = (value) => typeof value === 'number' && Number.isFinite(value)
+
+export function formatNumber(value, digits = 1, unit = '') {
+  return isNumber(value) ? `${value.toFixed(digits)}${unit}` : NO_DATA
 }
 
-export function formatTemperature(value) {
-  if (typeof value !== 'number' || value <= 0) return '—'
-  return `${value.toFixed(1)}°C`
-}
-
-export function formatFrequency(value) {
-  if (typeof value !== 'number' || value <= 0) return '—'
-  return `${value.toFixed(0)} MHz`
-}
-
-export function formatFixed(value) {
-  if (typeof value !== 'number') return '—'
-  return value.toFixed(2)
+// Sensors report 0 when they cannot be read.
+export function formatTemperature(value, digits = 1) {
+  return value > 0 ? formatNumber(value, digits, '°C') : NO_DATA
 }
 
 export function formatBytes(bytes) {
-  if (typeof bytes !== 'number' || bytes < 0) return '—'
-
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  if (!isNumber(bytes) || bytes < 0) return NO_DATA
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
   let value = bytes
-  let unitIndex = 0
-
-  while (value >= 1024 && unitIndex < units.length - 1) {
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
     value /= 1024
-    unitIndex++
+    unit++
   }
-
-  return `${value.toFixed(value >= 10 ? 1 : 2)} ${units[unitIndex]}`
+  const digits = unit === 0 ? 0 : value >= 10 ? 1 : 2
+  return `${value.toFixed(digits)} ${units[unit]}`
 }
 
-export function formatUptime(seconds) {
-  if (typeof seconds !== 'number' || seconds < 0) return '—'
+export const formatSpeed = (bytes) => (isNumber(bytes) ? `${formatBytes(bytes)}/s` : NO_DATA)
 
+export function formatDuration(seconds) {
+  if (!isNumber(seconds) || seconds < 0) return NO_DATA
   const days = Math.floor(seconds / 86400)
   const hours = Math.floor((seconds % 86400) / 3600)
   const minutes = Math.floor((seconds % 3600) / 60)
-
-  const parts = []
-  if (days > 0) parts.push(`${days}д`)
-  if (hours > 0) parts.push(`${hours}г`)
-  parts.push(`${minutes}х`)
-
-  return parts.join(' ')
+  return [days && `${days}д`, hours && `${hours}г`, `${minutes}хв`].filter(Boolean).join(' ')
 }
 
-export function formatDateTime(unixSeconds) {
-  if (typeof unixSeconds !== 'number' || unixSeconds <= 0) return '—'
-  return new Date(unixSeconds * 1000).toLocaleString('uk-UA')
-}
+const dateTime = new Intl.DateTimeFormat('uk', { dateStyle: 'short', timeStyle: 'short' })
+const clock = new Intl.DateTimeFormat('uk', { timeStyle: 'medium' })
 
-export function formatCollectedAt(value) {
-  if (!value) return '—'
-  return new Date(value).toLocaleTimeString('uk-UA', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit'
-  })
-}
+export const formatUnixTime = (seconds) => (seconds > 0 ? dateTime.format(seconds * 1000) : NO_DATA)
+export const formatDateTime = (value) => (value ? dateTime.format(new Date(value)) : NO_DATA)
+export const formatClock = (value) => (value ? clock.format(new Date(value)) : NO_DATA)
+
+const hourMinute = new Intl.DateTimeFormat('uk', { hour: '2-digit', minute: '2-digit' })
+export const formatHourMinute = (seconds) => hourMinute.format(seconds * 1000)

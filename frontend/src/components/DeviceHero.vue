@@ -1,88 +1,31 @@
 <script setup>
+import Button from 'primevue/button'
 import { computed } from 'vue'
+import mykolaImage from '../assets/mykola-1.webp'
+import StatusPill from './StatusPill.vue'
 
 const props = defineProps({
-  title: String,
-  subtitle: String,
-  status: String,
-  uptime: String,
-  heroImage: String,
-  batteryPercent: {
-    type: Number,
-    default: null
-  },
-  upsOffline: {
-    type: Boolean,
-    default: false
-  },
-  refreshing: {
-    type: Boolean,
-    default: false
-  }
+  title: { type: String, required: true },
+  subtitle: { type: String, default: '' },
+  online: { type: Boolean, default: false },
+  loaded: { type: Boolean, default: false },
+  uptime: { type: String, default: '—' },
+  batteryPercent: { type: Number, default: null },
+  upsOffline: { type: Boolean, default: false },
+  refreshing: { type: Boolean, default: false }
 })
+defineEmits(['refresh'])
 
-const emit = defineEmits(['refresh'])
-
-const isOnline = computed(() => props.status === 'Онлайн')
-
-const statusWrapperStyle = computed(() =>
-  isOnline.value
-    ? {
-        backgroundColor: 'rgba(34, 197, 94, 0.18)',
-        color: '#86efac',
-        border: '1px solid rgba(34, 197, 94, 0.22)'
-      }
-    : {
-        backgroundColor: 'rgba(239, 68, 68, 0.18)',
-        color: '#fca5a5',
-        border: '1px solid rgba(239, 68, 68, 0.22)'
-      }
-)
-
-const statusDotStyle = computed(() =>
-  isOnline.value
-    ? {
-        backgroundColor: '#4ade80',
-        boxShadow: '0 0 10px rgba(74, 222, 128, 0.8)'
-      }
-    : {
-        backgroundColor: '#f87171',
-        boxShadow: '0 0 10px rgba(248, 113, 113, 0.8)'
-      }
-)
-
-const batteryStyle = computed(() => {
-  const p = props.batteryPercent
-
-  if (p === null) return null
-
-  if (p > 60) {
-    return {
-      backgroundColor: 'rgba(34, 197, 94, 0.15)',
-      color: '#86efac',
-      border: '1px solid rgba(34, 197, 94, 0.25)'
-    }
-  }
-
-  if (p > 30) {
-    return {
-      backgroundColor: 'rgba(234, 179, 8, 0.15)',
-      color: '#fde68a',
-      border: '1px solid rgba(234, 179, 8, 0.25)'
-    }
-  }
-
-  return {
-    backgroundColor: 'rgba(239, 68, 68, 0.15)',
-      color: '#fca5a5',
-      border: '1px solid rgba(239, 68, 68, 0.25)'
-    }
+const batteryClass = computed(() => {
+  if (props.batteryPercent > 60) return 'border-green-500/25 bg-green-500/15 text-green-300'
+  if (props.batteryPercent > 30) return 'border-yellow-500/25 bg-yellow-500/15 text-yellow-200'
+  return 'border-red-500/25 bg-red-500/15 text-red-300'
 })
 </script>
 
 <template>
   <section
-    class="relative overflow-hidden rounded-3xl p-4 sm:p-5 border border-white/10 bg-white/[0.02] backdrop-blur"
+    class="relative flex flex-col gap-4 overflow-hidden rounded-3xl border border-white/10 bg-white/[0.02] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5"
   >
     <Button
       :icon="refreshing ? 'pi pi-spin pi-spinner' : 'pi pi-refresh'"
@@ -90,94 +33,38 @@ const batteryStyle = computed(() => {
       text
       rounded
       aria-label="Оновити"
-      class="!absolute top-3 right-3 z-10"
-      @click="emit('refresh')"
+      class="!absolute right-3 top-3 z-10"
+      @click="$emit('refresh')"
     />
 
-    <div class="flex items-center justify-between gap-4">
-      <div class="flex items-center gap-3 sm:gap-4 min-w-0">
-        <div
-          class="w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden bg-white/10 border border-white/10 shrink-0"
-        >
-          <img :src="heroImage" class="w-full h-full object-cover" />
-        </div>
-
-        <div class="min-w-0">
-          <div class="text-[10px] uppercase tracking-wider text-white/60 mb-1">
-            MYKOLA HUB
-          </div>
-
-          <h1 class="text-xl sm:text-2xl font-bold text-white truncate">
-            {{ title }}
-          </h1>
-
-          <p class="text-xs text-white/50 mt-1 truncate">
-            {{ subtitle }}
-          </p>
-        </div>
-      </div>
-
-      <div class="hidden sm:flex items-center gap-2 flex-wrap justify-end pr-10">
-        <div class="px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs text-white/70">
-          ⏱ {{ uptime }}
-        </div>
-
-        <div
-          v-if="upsOffline"
-          class="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs bg-white/5 border border-white/10 text-white/50"
-        >
-          <span>🔌</span>
-          <span class="font-semibold">UPS вимкнено</span>
-        </div>
-
-        <div
-          v-if="batteryPercent !== null"
-          class="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs"
-          :style="batteryStyle"
-        >
-          <span>🔋</span>
-          <span class="font-semibold">{{ batteryPercent }}%</span>
-        </div>
-
-        <div
-          class="flex items-center justify-center gap-2 rounded-full px-3 py-1.5"
-          :style="statusWrapperStyle"
-        >
-          <span class="w-2 h-2 rounded-full" :style="statusDotStyle"></span>
-         <span class="text-xs font-semibold text-center whitespace-nowrap">{{ status }}</span>
-        </div>
+    <div class="flex min-w-0 items-center gap-3 pr-10 sm:gap-4">
+      <img
+        :src="mykolaImage"
+        alt=""
+        class="h-14 w-14 shrink-0 rounded-xl border border-white/10 object-cover sm:h-16 sm:w-16"
+      />
+      <div class="min-w-0">
+        <div class="eyebrow mb-1">Mykola Hub</div>
+        <h1 class="truncate text-xl font-bold text-white sm:text-2xl">{{ title }}</h1>
+        <p class="mt-1 truncate text-xs text-white/50">{{ subtitle }}</p>
       </div>
     </div>
 
-    <div class="mt-4 flex sm:hidden flex-wrap gap-2 pr-10">
-      <div class="px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs text-white/70">
+    <div class="flex flex-wrap gap-2 pr-10 text-xs sm:justify-end">
+      <div class="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-white/70">
         ⏱ {{ uptime }}
       </div>
-
-      <div
-        v-if="upsOffline"
-        class="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs bg-white/5 border border-white/10 text-white/50"
-      >
-        <span>🔌</span>
-        <span class="font-semibold">UPS вимкнено</span>
+      <div v-if="upsOffline" class="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-white/50">
+        🔌 UPS вимкнено
       </div>
-
       <div
         v-if="batteryPercent !== null"
-        class="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs"
-        :style="batteryStyle"
+        class="rounded-full border px-3 py-1.5 font-semibold"
+        :class="batteryClass"
       >
-        <span>🔋</span>
-        <span class="font-semibold">{{ batteryPercent }}%</span>
+        🔋 {{ batteryPercent }}%
       </div>
-
-      <div
-        class="flex items-center justify-center gap-2 rounded-full px-3 py-1.5"
-        :style="statusWrapperStyle"
-      >
-        <span class="w-2 h-2 rounded-full shrink-0" :style="statusDotStyle"></span>
-        <span class="text-xs font-semibold text-center whitespace-nowrap">{{ status }}</span>
-      </div>
+      <StatusPill v-if="loaded" :label="online ? 'Онлайн' : 'Немає зв’язку'" :ok="online" />
     </div>
   </section>
 </template>

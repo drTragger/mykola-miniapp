@@ -74,11 +74,15 @@ const details = computed(() => {
         <span v-if="isNew" class="w-2 h-2 rounded-full bg-primary" role="img" aria-label="Нове"></span>
         <span>{{ source[0] }}</span>
         <span aria-hidden="true">·</span>
-        <time :datetime="new Date(item.createdAt * 1000).toISOString()">{{ time.format(item.createdAt * 1000) }}</time>
+        <time :datetime="new Date(item.createdAt * 1000).toISOString()">{{
+          time.format(item.createdAt * 1000)
+        }}</time>
       </div>
       <div class="mt-0.5 font-semibold leading-snug [overflow-wrap:anywhere]">{{ heading }}</div>
       <div v-if="nameFirst" class="mt-0.5 text-sm" :class="tone.label">{{ title }}</div>
-      <div v-if="details" class="mt-0.5 text-sm text-white/65 whitespace-pre-line [overflow-wrap:anywhere]">{{ details }}</div>
+      <div v-if="details" class="mt-0.5 text-sm text-white/65 whitespace-pre-line [overflow-wrap:anywhere]">
+        {{ details }}
+      </div>
     </div>
 
     <button

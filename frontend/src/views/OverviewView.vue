@@ -1,189 +1,143 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
+import { fetchMetricsHistory, fetchVpnSummary } from '../api/monitoring'
 import DonutMetricCard from '../components/DonutMetricCard.vue'
-import MiniTrendChart from '../components/MiniTrendChart.vue'
 import MetricCard from '../components/MetricCard.vue'
+import ProgressLine from '../components/ProgressLine.vue'
 import StatusPill from '../components/StatusPill.vue'
+import { useResource } from '../composables/useResource'
 import {
   formatBytes,
+  formatHourMinute,
+  formatNumber,
+  formatSpeed,
   formatTemperature
 } from '../utils/formatters'
 
-const props = defineProps({
-  metrics: {
-    type: Object,
-    required: true
-  },
-  vpnSummary: {
-    type: Object,
-    default: null
-  },
-  cpuUsageHistory: {
-    type: Array,
-    default: () => []
-  },
-  cpuTempHistory: {
-    type: Array,
-    default: () => []
-  },
-  ramUsageHistory: {
-    type: Array,
-    default: () => []
-  },
-  rxSpeedHistory: {
-    type: Array,
-    default: () => []
-  },
-  txSpeedHistory: {
-    type: Array,
-    default: () => []
+// The chart library is large; the numbers above do not have to wait for it.
+const ChartRow = defineAsyncComponent(() => import('../components/ChartRow.vue'))
+
+const props = defineProps({ metrics: { type: Object, default: null } })
+
+const { data: vpn, refresh: refreshVpn } = useResource(fetchVpnSummary, 30000)
+const { data: history, refresh: refreshHistory } = useResource(fetchMetricsHistory, 60000)
+
+defineExpose({ refresh: () => Promise.all([refreshVpn(), refreshHistory()]) })
+
+const overview = computed(() => props.metrics?.overview ?? {})
+const network = computed(() => props.metrics?.network ?? {})
+
+const cards = computed(() => {
+  const { cpuTemperatureCelsius, cpuThrottled, ramUsedBytes, ramTotalBytes, diskUsedBytes, diskTotalBytes } =
+    overview.value
+  return [
+    {
+      label: 'Температура',
+      value: formatTemperature(cpuTemperatureCelsius),
+      subvalue: props.metrics ? `Тротлінг: ${cpuThrottled ? 'так' : 'ні'}` : ''
+    },
+    {
+      label: 'RAM / Диск',
+      value: `${formatBytes(ramUsedBytes)} / ${formatBytes(ramTotalBytes)}`,
+      subvalue: `${formatBytes(diskUsedBytes)} / ${formatBytes(diskTotalBytes)}`
+    },
+    {
+      label: 'Пінг / IP',
+      value: network.value.pingMs > 0 ? formatNumber(network.value.pingMs, 1, ' мс') : '—',
+      subvalue: network.value.publicIp || '—'
+    },
+    {
+      label: 'Мережа',
+      value: `↓ ${formatSpeed(network.value.rxSpeedBps)}\n↑ ${formatSpeed(network.value.txSpeedBps)}`
+    }
+  ]
+})
+
+const services = computed(() => {
+  const s = props.metrics?.services
+  const list = s
+    ? [
+        { label: 'Jellyfin', ok: s.jellyfin },
+        { label: 'qBittorrent', ok: s.qBittorrent },
+        { label: 'Sonarr', ok: s.sonarr },
+        { label: 'Radarr', ok: s.radarr },
+        { label: 'Prowlarr', ok: s.prowlarr }
+      ]
+    : []
+  return vpn.value ? [...list, { label: 'VPN', ok: vpn.value.vpnOk }] : list
+})
+
+const labels = computed(() => (history.value ?? []).map((point) => formatHourMinute(point.timestamp)))
+
+const charts = computed(() => {
+  const column = (key) => (history.value ?? []).map((point) => point[key])
+  const percent = {
+    range: { min: 0, max: 100, stepSize: 25 },
+    formatter: (value) => formatNumber(value, 0, '%')
   }
+  return [
+    { title: 'CPU', subtitle: 'За добу', color: '#7C83FF', data: column('cpuUsagePercent'), ...percent },
+    {
+      title: 'Температура CPU',
+      subtitle: 'За добу',
+      color: '#FF8A65',
+      data: column('cpuTempCelsius'),
+      range: { min: 30, max: 90, stepSize: 15 },
+      formatter: (value) => formatNumber(value, 0, '°C')
+    },
+    { title: 'RAM', subtitle: 'За добу', color: '#31D0AA', data: column('ramUsagePercent'), ...percent },
+    {
+      title: 'Завантаження',
+      subtitle: 'Швидкість отримання за добу',
+      color: '#60A5FA',
+      data: column('rxSpeedBps'),
+      range: { min: 0 },
+      formatter: formatSpeed
+    },
+    {
+      title: 'Віддача',
+      subtitle: 'Швидкість відправлення за добу',
+      color: '#A78BFA',
+      data: column('txSpeedBps'),
+      range: { min: 0 },
+      formatter: formatSpeed
+    }
+  ]
 })
-
-const cpuTempValue = computed(() => {
-  return formatTemperature(props.metrics.overview?.cpuTemperatureCelsius)
-})
-
-const cpuThrottleValue = computed(() => {
-  return props.metrics.overview?.cpuThrottled ? 'Тротлінг: так' : 'Тротлінг: ні'
-})
-
-const ramValue = computed(() => {
-  return `${formatBytes(props.metrics.overview?.ramUsedBytes)} / ${formatBytes(props.metrics.overview?.ramTotalBytes)}`
-})
-
-const diskUsageValue = computed(() => {
-  return `${formatBytes(props.metrics.overview?.diskUsedBytes)} / ${formatBytes(props.metrics.overview?.diskTotalBytes)}`
-})
-
-const pingValue = computed(() => {
-  const ping = props.metrics.network?.pingMs
-  return typeof ping === 'number' ? `${ping.toFixed(1)} ms` : '—'
-})
-
-const publicIpValue = computed(() => {
-  return props.metrics.network?.publicIp || '—'
-})
-
-const rxTxValue = computed(() => {
-  const rx = props.metrics.network?.rxSpeedHuman || '—'
-  const tx = props.metrics.network?.txSpeedHuman || '—'
-  return `↓ ${rx}\n↑ ${tx}`
-})
-
-const disks = computed(() => {
-  return Array.isArray(props.metrics.disks) ? props.metrics.disks : []
-})
-
-function formatDiskTemperature(value) {
-  return typeof value === 'number' && value > 0 ? `${value.toFixed(0)}°C` : '—'
-}
-
-const services = computed(() => [
-  { label: 'Jellyfin', ok: !!props.metrics.services?.jellyfin },
-  { label: 'qBittorrent', ok: !!props.metrics.services?.qBittorrent },
-  { label: 'Sonarr', ok: !!props.metrics.services?.sonarr },
-  { label: 'Radarr', ok: !!props.metrics.services?.radarr },
-  { label: 'Prowlarr', ok: !!props.metrics.services?.prowlarr },
-  { label: 'VPN', ok: !!props.vpnSummary?.vpnOk }
-])
-
-function formatSpeedChartValue(value) {
-  return formatBytes(Number(value || 0)) + '/s'
-}
 </script>
 
 <template>
   <section class="space-y-3">
-    <div class="bg-panel rounded-2xl px-2 py-3 shadow-custom border border-white/10">
-      <div class="grid grid-cols-3 gap-1 sm:gap-2 lg:gap-3">
-        <DonutMetricCard
-          compact
-          label="CPU"
-          :value="metrics.overview.cpuUsagePercent || 0"
-          color="#7C83FF"
-        />
-
-        <DonutMetricCard
-          compact
-          label="RAM"
-          :value="metrics.overview.ramUsagePercent || 0"
-          color="#31D0AA"
-        />
-
-        <DonutMetricCard
-          compact
-          label="Disk"
-          :value="metrics.overview.diskUsagePercent || 0"
-          color="#FF8A65"
-        />
-      </div>
+    <div class="card grid grid-cols-3 gap-1 px-2 py-3">
+      <DonutMetricCard label="CPU" :value="overview.cpuUsagePercent" color="#7C83FF" />
+      <DonutMetricCard label="RAM" :value="overview.ramUsagePercent" color="#31D0AA" />
+      <DonutMetricCard label="Диск" :value="overview.diskUsagePercent" color="#FF8A65" />
     </div>
 
-    <div class="grid grid-cols-2 xl:grid-cols-4 gap-3">
-      <MetricCard
-        label="Температура"
-        :value="cpuTempValue"
-        :subvalue="cpuThrottleValue"
-      />
-
-      <MetricCard
-        label="RAM / DISK"
-        :value="ramValue"
-        :subvalue="diskUsageValue"
-      />
-
-      <MetricCard
-        label="Ping / IP"
-        :value="pingValue"
-        :subvalue="publicIpValue"
-      />
-
-      <MetricCard
-        label="RX / TX"
-        :value="rxTxValue"
-      />
+    <div class="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <MetricCard v-for="card in cards" :key="card.label" v-bind="card" />
     </div>
 
-        <div class="bg-panel rounded-2xl p-3 shadow-custom border border-white/10">
-      <div class="text-[10px] sm:text-xs uppercase tracking-wide text-white/60 mb-3">
-        Диски
-      </div>
-
+    <div v-if="metrics?.disks.length" class="card p-3">
+      <h2 class="eyebrow mb-3">Диски</h2>
       <div class="space-y-3">
-        <div
-          v-for="disk in disks"
-          :key="`${disk.device}-${disk.mountpoint}`"
-          class="rounded-2xl border border-white/10 bg-white/5 p-3"
-        >
-          <div class="flex items-start justify-between gap-3 mb-2">
-            <div>
-              <div class="text-sm font-semibold text-white">
-                {{ disk.name }}
-              </div>
-              <div class="text-xs text-white/50">
+        <div v-for="disk in metrics.disks" :key="disk.mountpoint" class="tile p-3">
+          <div class="mb-2 flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-sm font-semibold text-white">{{ disk.name }}</div>
+              <div class="text-xs text-white/50 [overflow-wrap:anywhere]">
                 {{ disk.mountpoint }} · {{ disk.device }} · {{ disk.fstype }}
               </div>
             </div>
-
-            <div class="text-right shrink-0">
+            <div class="shrink-0 text-right">
               <div class="text-sm font-semibold text-white">
-                {{ Number(disk.usagePercent || 0).toFixed(0) }}%
+                {{ formatNumber(disk.usagePercent, 0, '%') }}
               </div>
-              <div class="text-xs text-white/50">
-                {{ formatDiskTemperature(disk.temperatureCelsius) }}
-              </div>
+              <div class="text-xs text-white/50">{{ formatTemperature(disk.temperatureCelsius, 0) }}</div>
             </div>
           </div>
-
-          <div class="w-full h-2 rounded-full bg-white/10 overflow-hidden mb-2">
-            <div
-              class="h-full rounded-full bg-primary transition-all duration-300"
-              :style="{ width: `${Math.max(0, Math.min(100, Number(disk.usagePercent || 0)))}%` }"
-            />
-          </div>
-
-          <div class="flex items-center justify-between text-xs text-white/60">
+          <ProgressLine :value="disk.usagePercent" :label="`Зайнято: ${disk.name}`" />
+          <div class="mt-2 flex items-center justify-between text-xs text-white/60">
             <span>{{ formatBytes(disk.usedBytes) }} / {{ formatBytes(disk.totalBytes) }}</span>
             <span>Вільно: {{ formatBytes(disk.freeBytes) }}</span>
           </div>
@@ -191,88 +145,16 @@ function formatSpeedChartValue(value) {
       </div>
     </div>
 
-    <div class="bg-panel rounded-2xl p-3 shadow-custom border border-white/10">
-      <div class="text-[10px] sm:text-xs uppercase tracking-wide text-white/60 mb-3">
-        Сервіси
-      </div>
-
+    <div v-if="services.length" class="card p-3">
+      <h2 class="eyebrow mb-3">Сервіси</h2>
       <div class="flex flex-wrap gap-2">
-        <StatusPill
-          v-for="service in services"
-          :key="service.label"
-          :label="service.label"
-          :ok="service.ok"
-        />
+        <StatusPill v-for="service in services" :key="service.label" v-bind="service" />
       </div>
     </div>
 
-    <div class="space-y-2">
-      <div class="px-1 text-[10px] sm:text-xs uppercase tracking-wide text-white/60">
-        Історія метрик
-      </div>
-
-      <div class="-mx-4 px-4 overflow-x-auto no-scrollbar">
-        <div class="flex gap-4 min-w-max pr-4">
-          <div class="w-[300px] sm:w-[360px] shrink-0">
-            <MiniTrendChart
-              title="CPU"
-              subtitle="Останні виміри"
-              :points="cpuUsageHistory"
-              color="#7C83FF"
-              :min="0"
-              :max="100"
-              :step-size="25"
-              :formatter="(value) => `${value.toFixed(0)}%`"
-            />
-          </div>
-
-          <div class="w-[300px] sm:w-[360px] shrink-0">
-            <MiniTrendChart
-              title="Температура CPU"
-              subtitle="Останні виміри"
-              :points="cpuTempHistory"
-              color="#FF8A65"
-              :min="30"
-              :max="90"
-              :step-size="15"
-              :formatter="(value) => `${value.toFixed(0)}°C`"
-            />
-          </div>
-
-          <div class="w-[300px] sm:w-[360px] shrink-0">
-            <MiniTrendChart
-              title="RAM"
-              subtitle="Останні виміри"
-              :points="ramUsageHistory"
-              color="#31D0AA"
-              :min="0"
-              :max="100"
-              :step-size="25"
-              :formatter="(value) => `${value.toFixed(0)}%`"
-            />
-          </div>
-
-          <div class="w-[300px] sm:w-[360px] shrink-0">
-            <MiniTrendChart
-              title="RX"
-              subtitle="Швидкість отримання"
-              :points="rxSpeedHistory"
-              color="#60A5FA"
-              :formatter="formatSpeedChartValue"
-            />
-          </div>
-
-          <div class="w-[300px] sm:w-[360px] shrink-0">
-            <MiniTrendChart
-              title="TX"
-              subtitle="Швидкість відправлення"
-              :points="txSpeedHistory"
-              color="#A78BFA"
-              :formatter="formatSpeedChartValue"
-            />
-          </div>
-        </div>
-      </div>
+    <div v-if="labels.length" class="space-y-2">
+      <h2 class="eyebrow px-1">Історія метрик</h2>
+      <ChartRow :labels="labels" :charts="charts" />
     </div>
   </section>
 </template>

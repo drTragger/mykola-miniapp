@@ -1,42 +1,17 @@
 <script setup>
 defineProps({
-  label: {
-    type: String,
-    required: true
-  },
-  value: {
-    type: String,
-    required: true
-  },
-  subvalue: {
-    type: String,
-    default: ''
-  },
-  compact: {
-    type: Boolean,
-    default: true
-  }
+  label: { type: String, required: true },
+  value: { type: String, required: true },
+  subvalue: { type: String, default: '' }
 })
 </script>
 
 <template>
-  <div
-    class="bg-panel rounded-2xl border border-white/10 shadow-custom flex flex-col"
-    :class="compact ? 'p-3 min-h-[92px]' : 'p-4 min-h-[120px]'"
-  >
-    <div class="text-[10px] sm:text-xs uppercase tracking-wide text-white/60">
-      {{ label }}
-    </div>
-
-    <div
-      class="mt-1 text-white font-semibold leading-tight whitespace-pre-line"
-      :class="compact ? 'text-lg sm:text-xl' : 'text-xl sm:text-2xl'"
-    >
+  <div class="card flex min-h-[92px] flex-col p-3">
+    <div class="eyebrow">{{ label }}</div>
+    <div class="mt-1 whitespace-pre-line text-lg font-semibold leading-tight text-white sm:text-xl">
       {{ value }}
     </div>
-
-    <div v-if="subvalue" class="mt-1 text-xs sm:text-sm text-white/50 leading-snug">
-      {{ subvalue }}
-    </div>
+    <div v-if="subvalue" class="mt-1 text-xs leading-snug text-white/50 sm:text-sm">{{ subvalue }}</div>
   </div>
 </template>

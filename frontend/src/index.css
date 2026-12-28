@@ -19,9 +19,34 @@
   }
 }
 
+@layer components {
+  .card {
+    @apply rounded-2xl border border-white/10 bg-panel shadow-custom;
+  }
+
+  .tile {
+    @apply rounded-xl border border-white/10 bg-white/5;
+  }
+
+  .eyebrow {
+    @apply text-[10px] uppercase tracking-wide text-white/60 sm:text-xs;
+  }
+}
+
+/* iOS zooms into a focused field when its text is smaller than this. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 @layer utilities {
   .app-shell {
-    padding-top: calc(max(var(--tg-safe-top, 0px), env(safe-area-inset-top, 0px)) + var(--tg-extra-top, 0px) + 12px);
+    padding-top: calc(
+      max(var(--tg-safe-top, 0px), env(safe-area-inset-top, 0px)) + var(--tg-extra-top, 0px) + 12px
+    );
   }
 
   .no-scrollbar {

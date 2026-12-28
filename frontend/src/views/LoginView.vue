@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { login, register } from '../api/auth'
-import mykolaImage from '../assets/mykola-1.png'
+import mykolaImage from '../assets/mykola-1.webp'
 
 const emit = defineEmits(['done'])
 

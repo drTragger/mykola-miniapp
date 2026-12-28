@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import NotificationCard from '../components/NotificationCard.vue'
+import { confirmAction } from '../telegram'
 
 const props = defineProps({
   items: { type: Array, required: true },
@@ -48,17 +49,16 @@ async function watchEnd() {
 }
 
 onMounted(() => {
-  observer = new IntersectionObserver(
-    ([entry]) => entry.isIntersecting && emit('load-more'),
-    { rootMargin: '0px 0px 600px 0px' }
-  )
+  observer = new IntersectionObserver(([entry]) => entry.isIntersecting && emit('load-more'), {
+    rootMargin: '0px 0px 600px 0px'
+  })
   watchEnd()
 })
 onBeforeUnmount(() => observer?.disconnect())
 watch(() => [props.items.length, props.hasMore, props.error], watchEnd)
 
-function clearAll() {
-  if (window.confirm('Видалити всі сповіщення?')) emit('clear')
+async function clearAll() {
+  if (await confirmAction('Видалити всі сповіщення?')) emit('clear')
 }
 </script>
 
@@ -86,7 +86,9 @@ function clearAll() {
 
     <div v-if="error" role="alert" class="mt-3 text-center text-sm text-red-300">
       {{ error }}
-      <button v-if="hasMore" type="button" class="px-2 py-2.5 underline" @click="emit('load-more')">Ще раз</button>
+      <button v-if="hasMore" type="button" class="px-2 py-2.5 underline" @click="emit('load-more')">
+        Ще раз
+      </button>
     </div>
 
     <div v-if="hasMore" ref="sentinel" class="h-14 flex items-center justify-center text-white/40">

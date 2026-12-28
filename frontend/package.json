@@ -1,25 +1,36 @@
 {
-  "name": "frontend",
+  "name": "mykola-miniapp-frontend",
   "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "vitest run",
+    "lint": "eslint . --max-warnings 0 && prettier --check .",
+    "format": "prettier --write . && eslint . --fix"
   },
   "dependencies": {
-    "vue": "^3.5.30",
-    "primevue": "^4.5.4",
+    "@primeuix/themes": "^2.0.0",
+    "chart.js": "^4.5.1",
     "primeicons": "^7.0.0",
-    "chart.js": "^4.5.1"
-    ,"@primevue/themes": "^4.5.4"
+    "primevue": "^4.5.4",
+    "vue": "^3.5.30"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@vitejs/plugin-vue": "^6.0.5",
-    "vite": "^8.0.1",
-    "tailwindcss": "^3.4.4",
+    "autoprefixer": "^10.4.16",
+    "eslint": "^9.39.5",
+    "eslint-config-prettier": "^10.2.0",
+    "eslint-plugin-vue": "^10.14.0",
+    "globals": "^17.15.1",
+    "jsdom": "^29.1.1",
     "postcss": "^8.4.31",
-    "autoprefixer": "^10.4.16"
+    "prettier": "^3.10.3",
+    "tailwindcss": "^3.4.4",
+    "vite": "^8.0.1",
+    "vitest": "^4.1.12"
   }
 }

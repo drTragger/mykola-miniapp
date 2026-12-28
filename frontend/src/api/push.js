@@ -30,4 +30,4 @@ export async function disablePush() {
   await subscription.unsubscribe()
 }
 
-export const testPush = () => apiPost('/api/push/test', {})
+export const testPush = () => apiPost('/api/push/test')
