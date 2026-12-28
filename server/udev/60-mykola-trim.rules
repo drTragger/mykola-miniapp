@@ -1,3 +1,4 @@
 # The JMicron JMS567 USB adapter of /data passes TRIM on, but the kernel does not enable it by itself.
 # Tested on this adapter: trimmed blocks read back as zeros, neighbouring data stays intact.
-ACTION=="add|change", SUBSYSTEM=="scsi_disk", ATTRS{idVendor}=="152d", ATTRS{idProduct}=="0562", ATTR{provisioning_mode}="unmap"
+# Waits for the block device: the kernel resets the mode while it still reads the disk size.
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk", ATTRS{idVendor}=="152d", ATTRS{idProduct}=="0562", RUN+="/bin/sh -c 'for f in /sys%p/device/scsi_disk/*/provisioning_mode; do echo unmap > $$f; done'"

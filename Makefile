@@ -77,7 +77,7 @@ server-install: server-check
 	sudo install -o root -g root -m 644 server/polkit/*.rules /etc/polkit-1/rules.d/
 	sudo install -o root -g root -m 644 server/udev/*.rules /etc/udev/rules.d/
 	sudo udevadm control --reload
-	sudo udevadm trigger --action=change --subsystem-match=scsi_disk
+	sudo udevadm trigger --action=change --subsystem-match=block --sysname-match="sd*"
 	sudo install -o root -g root -m 644 server/systemd/* /etc/systemd/system/
 	sudo systemctl daemon-reload
 	sudo systemctl enable --now mykola-hoststats.timer mykola-disk-health.timer mykola-disk-scan.timer mykola-vpn-port.timer mykola-vpn-routing
