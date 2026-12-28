@@ -37,6 +37,8 @@ func TestHooks(t *testing.T) {
 		{"request", "jellyseerr", "Bearer secret", `{"notification_type":"MEDIA_PENDING","subject":"Dune (2021)","media":{},"request":{"requestedBy_username":"guest"},"issue":null,"extra":[]}`, 200, "Dune (2021)\nЗапит від: guest"},
 		{"app update", "sonarr", "Bearer secret", `{"eventType":"ApplicationUpdate","message":"Updated to 4.1"}`, 200, "Updated to 4.1"},
 		{"prowlarr", "prowlarr", "Bearer secret", `{"eventType":"Health","message":"Indexers unavailable"}`, 200, "Indexers unavailable"},
+		{"basic auth", "prowlarr", "Basic bXlrb2xhOnNlY3JldA==", `{"eventType":"Test"}`, 200, "Сповіщення підключено 🎉"},
+		{"wrong basic auth", "prowlarr", "Basic bXlrb2xhOm5vcGU=", `{"eventType":"Test"}`, 401, ""},
 		{"issue", "jellyseerr", "Bearer secret", `{"notification_type":"ISSUE_CREATED","subject":"Dune","message":"No sound","issue":{"issue_type":"AUDIO"}}`, 200, "Dune\nNo sound"},
 		{"comment", "jellyseerr", "Bearer secret", `{"notification_type":"ISSUE_COMMENT","subject":"Dune","comment":{"comment_message":"fixed?","commentedBy_username":"guest"}}`, 200, "Dune\nguest: fixed?"},
 		{"available is left to arr", "jellyseerr", "Bearer secret", `{"notification_type":"MEDIA_AVAILABLE","subject":"Dune"}`, 200, ""},

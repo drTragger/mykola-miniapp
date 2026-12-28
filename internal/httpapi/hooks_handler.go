@@ -51,7 +51,7 @@ type seerrEvent struct {
 // hooksHandler turns webhooks from local apps into push notifications.
 // The token only allows sending notifications, never access to the dashboard.
 func hooksHandler(token string, notify func(context.Context, push.Message) error) http.HandlerFunc {
-	authorized := bearerCheck(token)
+	authorized := hookAuth(token)
 
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r) {
@@ -102,7 +102,7 @@ func hooksHandler(token string, notify func(context.Context, push.Message) error
 
 // textHook accepts the text host watchdogs (UPS, disk, temperature) also send to Telegram: "⚠️ *Title*: details".
 func textHook(token string, notify func(context.Context, push.Message) error) http.HandlerFunc {
-	authorized := bearerCheck(token)
+	authorized := hookAuth(token)
 
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r) {
@@ -134,10 +134,16 @@ func textMessage(text string) push.Message {
 	return push.Message{Title: parts[0] + parts[1], Body: strings.TrimLeft(strings.ReplaceAll(parts[2], "*", ""), ":. ")}
 }
 
-func bearerCheck(token string) func(*http.Request) bool {
-	want := sha256.Sum256([]byte("Bearer " + token))
+// hookAuth accepts the token as a Bearer header or, for apps that cannot set
+// headers (Prowlarr), as the Basic auth password.
+func hookAuth(token string) func(*http.Request) bool {
+	want := sha256.Sum256([]byte(token))
 	return func(r *http.Request) bool {
-		got := sha256.Sum256([]byte(r.Header.Get("Authorization")))
+		given, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if _, password, ok := r.BasicAuth(); ok {
+			given = password
+		}
+		got := sha256.Sum256([]byte(given))
 		return token != "" && subtle.ConstantTimeCompare(want[:], got[:]) == 1
 	}
 }
