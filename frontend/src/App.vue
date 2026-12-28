@@ -373,6 +373,7 @@ onBeforeUnmount(() => {
       :uptime="heroUptime"
       :hero-image="mykolaImage"
       :battery-percent="heroBatteryPercent"
+      :ups-offline="Boolean(heroBattery?.offline)"
       :refreshing="metricsRefreshing"
       @refresh="refreshAllData"
     />

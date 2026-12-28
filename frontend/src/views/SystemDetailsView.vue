@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue'
+import PowerControls from '../components/PowerControls.vue'
 
 const props = defineProps({
   systemData: {
@@ -414,5 +415,6 @@ function connectionIcon(type) {
         </div>
       </div>
     </div>
+    <PowerControls />
   </section>
 </template>

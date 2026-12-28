@@ -53,6 +53,10 @@ const (
 	minVBUSPresentMV   = 5000
 	minChargeCurrentMA = 100
 
+	// With external power connected, a battery current below this (discharge) means the load
+	// is being fed from the battery rather than from VBUS.
+	minDischargeCurrentMA = 50
+
 	i2cTimeoutSec  = 2
 	i2cReadRetries = 3
 	i2cRetryDelay  = 150 * time.Millisecond
@@ -89,8 +93,12 @@ func Collect() (Response, error) {
 		return Response{}, err
 	}
 
+	status := s.ComputeStatus()
+
 	return Response{
 		OK:          true,
+		HasData:     status.Level != LevelOffline,
+		Status:      status,
 		CollectedAt: s.ReadAt.Format(time.RFC3339),
 		Data: Snapshot{
 			ModeText:        s.StateText(),
@@ -123,6 +131,8 @@ func Collect() (Response, error) {
 
 			CommText:     s.CommText(),
 			FirmwareText: s.FirmwareText(),
+
+			Cells: s.CellStatuses(),
 		},
 	}, nil
 }
@@ -235,7 +245,25 @@ func (s *rawSnapshot) Charging() bool {
 		return true
 	}
 
+	// The controller keeps the "charging" bit set at full charge and while the battery is
+	// actually discharging, so don't trust the bit in those cases.
+	if s.FullyCharged() || s.BatteryAssist() {
+		return false
+	}
+
 	return s.IsChargingBitSet()
+}
+
+// FullyCharged reports the charger's "full charge" phase while external power is present.
+func (s *rawSnapshot) FullyCharged() bool {
+	return s.VBUSPresent() && s.HasChargeState() && s.ChargeState&0x07 == 5
+}
+
+// BatteryAssist reports that external power is connected, yet the battery is discharging
+// (the load is fed from the battery). Normal right after "full charge" (the charger tops up
+// again once the voltage sags); suspicious in other charge phases.
+func (s *rawSnapshot) BatteryAssist() bool {
+	return s.VBUSPresent() && s.BatteryCurrentMA <= -minDischargeCurrentMA
 }
 
 func (s *rawSnapshot) Discharging() bool {
@@ -272,6 +300,10 @@ func (s *rawSnapshot) HasVBUSBit() bool {
 
 func (s *rawSnapshot) StateText() string {
 	switch {
+	case s.FullyCharged() && s.BatteryAssist():
+		return "заряд завершено, живлення від батареї"
+	case s.BatteryAssist():
+		return "розряджається при підключеній зарядці"
 	case s.Charging():
 		return "заряджається"
 	case s.Discharging():
@@ -287,6 +319,8 @@ func (s *rawSnapshot) StateText() string {
 
 func (s *rawSnapshot) PowerSourceText() string {
 	switch {
+	case s.BatteryAssist():
+		return "батарея (зарядка підключена)"
 	case s.VBUSPresent() && s.Charging():
 		return "зовнішнє живлення + зарядка"
 	case s.VBUSPresent():
@@ -330,6 +364,10 @@ func (s *rawSnapshot) ChargeDetailsText() string {
 
 	if s.IdleCharging() {
 		return "підтримка заряду"
+	}
+
+	if s.FullyCharged() {
+		return "повністю заряджено"
 	}
 
 	if !s.Charging() {

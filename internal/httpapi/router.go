@@ -55,6 +55,7 @@ func NewRouter() (http.Handler, error) {
 		http.NotFound(w, r)
 	})
 
+	mux.Handle("/api/power", strictAdminAuth(cfg, http.HandlerFunc(powerHandler)))
 	mux.Handle("/api/", telegramAuthMiddleware(cfg, apiMux))
 	mux.Handle("/assets/", fileServer)
 

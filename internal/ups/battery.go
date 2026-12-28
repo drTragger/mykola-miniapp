@@ -6,14 +6,24 @@ func GetBatterySnapshot() (BatteryResponse, error) {
 		return BatteryResponse{}, err
 	}
 
-	return BatteryResponse{
-		OK:             resp.OK,
-		CollectedAt:    resp.CollectedAt,
-		BatteryPercent: resp.Data.BatteryPercent,
-		Error:          resp.Error,
-		Stale:          resp.Stale,
-		LastSuccessAt:  resp.LastSuccessAt,
-	}, nil
+	out := BatteryResponse{
+		OK:            resp.OK,
+		CollectedAt:   resp.CollectedAt,
+		Error:         resp.Error,
+		Stale:         resp.Stale,
+		LastSuccessAt: resp.LastSuccessAt,
+		StatusCode:    resp.Status.Code,
+		StatusLevel:   resp.Status.Level,
+	}
+
+	// When the UPS cannot be read the old percentage would be misleading: omit it.
+	if resp.Status.Level == LevelOffline || !resp.HasData {
+		out.Offline = true
+		return out, nil
+	}
+
+	out.BatteryPercent = resp.Data.BatteryPercent
+	return out, nil
 }
 
 func GetBatterySnapshotFresh() (BatteryResponse, error) {

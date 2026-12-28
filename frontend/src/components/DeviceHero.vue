@@ -11,6 +11,10 @@ const props = defineProps({
     type: Number,
     default: null
   },
+  upsOffline: {
+    type: Boolean,
+    default: false
+  },
   refreshing: {
     type: Boolean,
     default: false
@@ -119,6 +123,14 @@ const batteryStyle = computed(() => {
         </div>
 
         <div
+          v-if="upsOffline"
+          class="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs bg-white/5 border border-white/10 text-white/50"
+        >
+          <span>🔌</span>
+          <span class="font-semibold">UPS вимкнено</span>
+        </div>
+
+        <div
           v-if="batteryPercent !== null"
           class="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs"
           :style="batteryStyle"
@@ -140,6 +152,14 @@ const batteryStyle = computed(() => {
     <div class="mt-4 flex sm:hidden flex-wrap gap-2 pr-10">
       <div class="px-3 py-1.5 rounded-full bg-white/5 border border-white/10 text-xs text-white/70">
         ⏱ {{ uptime }}
+      </div>
+
+      <div
+        v-if="upsOffline"
+        class="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs bg-white/5 border border-white/10 text-white/50"
+      >
+        <span>🔌</span>
+        <span class="font-semibold">UPS вимкнено</span>
       </div>
 
       <div

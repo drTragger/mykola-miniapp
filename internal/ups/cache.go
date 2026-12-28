@@ -7,7 +7,11 @@ import (
 	"time"
 )
 
-const staleAfter = 30 * time.Second
+const (
+	staleAfter = 30 * time.Second
+	// offlineAfterFails consecutive failed refreshes mark the UPS as not responding.
+	offlineAfterFails = 2
+)
 
 var (
 	cacheMu          sync.RWMutex
@@ -16,6 +20,8 @@ var (
 	backgroundRun    sync.Once
 	lastSuccessAt    time.Time
 	lastRefreshError string
+	consecutiveFails int
+	lastFaultCode    string
 )
 
 func StartBackgroundRefresh(ctx context.Context, interval time.Duration) {
@@ -43,6 +49,8 @@ func refreshAndStore() {
 	if err != nil {
 		cacheMu.Lock()
 		lastRefreshError = err.Error()
+		consecutiveFails++
+		lastFaultCode = classifyReadError(err)
 		cacheMu.Unlock()
 
 		log.Printf("ups refresh error: %v", err)
@@ -63,7 +71,14 @@ func refreshAndStore() {
 	cacheReady = true
 	lastSuccessAt = collectedAt
 	lastRefreshError = ""
+	consecutiveFails = 0
+	lastFaultCode = ""
 	cacheMu.Unlock()
+
+	// A switched-off UPS reports zeros: do not pollute the history charts with them.
+	if !resp.HasData {
+		return
+	}
 
 	if err := storeHistorySnapshot(resp.Data, collectedAt); err != nil {
 		log.Printf("ups history store error: %v", err)
@@ -76,6 +91,8 @@ func GetSnapshot() (Response, error) {
 		resp := cached
 		lastOK := lastSuccessAt
 		lastErr := lastRefreshError
+		fails := consecutiveFails
+		fault := lastFaultCode
 		cacheMu.RUnlock()
 
 		if !lastOK.IsZero() {
@@ -90,13 +107,27 @@ func GetSnapshot() (Response, error) {
 			}
 		}
 
+		// Cannot read the UPS right now: say so instead of presenting old numbers as live.
+		if fails >= offlineAfterFails || resp.Stale {
+			resp.Stale = true
+			resp.HasData = false
+			resp.Status = faultStatus(fault)
+			resp.Error = ""
+		}
+
 		return resp, nil
+	}
+
+	if consecutiveFails > 0 {
+		fault := lastFaultCode
+		cacheMu.RUnlock()
+		return Response{OK: true, Stale: true, Status: faultStatus(fault)}, nil
 	}
 	cacheMu.RUnlock()
 
 	resp, err := Collect()
 	if err != nil {
-		return Response{}, err
+		return Response{OK: true, Stale: true, Status: faultStatus(classifyReadError(err))}, nil
 	}
 
 	collectedAt, parseErr := time.Parse(time.RFC3339, resp.CollectedAt)
@@ -113,10 +144,14 @@ func GetSnapshot() (Response, error) {
 	cacheReady = true
 	lastSuccessAt = collectedAt
 	lastRefreshError = ""
+	consecutiveFails = 0
+	lastFaultCode = ""
 	cacheMu.Unlock()
 
-	if err := storeHistorySnapshot(resp.Data, collectedAt); err != nil {
-		log.Printf("ups history store error: %v", err)
+	if resp.HasData {
+		if err := storeHistorySnapshot(resp.Data, collectedAt); err != nil {
+			log.Printf("ups history store error: %v", err)
+		}
 	}
 
 	return resp, nil

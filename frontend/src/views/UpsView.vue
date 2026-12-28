@@ -51,6 +51,56 @@ const refreshing = computed(() => props.loading && hasData.value)
 
 const batteryPercent = computed(() => data.value?.batteryPercent ?? 0)
 
+const status = computed(() => props.ups?.status ?? null)
+const online = computed(() => props.ups?.hasData !== false && status.value?.level !== 'offline')
+
+const levelStyles = {
+  ok: {
+    box: 'bg-green-500/10 border-green-500/20 text-green-300',
+    icon: '✅'
+  },
+  info: {
+    box: 'bg-cyan-500/10 border-cyan-500/20 text-cyan-300',
+    icon: '⚡'
+  },
+  warning: {
+    box: 'bg-yellow-500/10 border-yellow-500/20 text-yellow-300',
+    icon: '⚠️'
+  },
+  error: {
+    box: 'bg-red-500/10 border-red-500/20 text-red-300',
+    icon: '⛔'
+  },
+  offline: {
+    box: 'bg-white/5 border-white/15 text-white/80',
+    icon: '🔌'
+  }
+}
+
+const statusStyle = computed(() => levelStyles[status.value?.level] || levelStyles.ok)
+
+function alertStyle(level) {
+  return (levelStyles[level] || levelStyles.warning).box
+}
+
+function cellLevelClass(level) {
+  if (level === 'error') return 'border-red-500/30 bg-red-500/5'
+  if (level === 'warning') return 'border-yellow-500/30 bg-yellow-500/5'
+  return 'border-white/10 bg-white/5'
+}
+
+function cellLevelText(level) {
+  if (level === 'error') return 'text-red-300'
+  if (level === 'warning') return 'text-yellow-300'
+  return 'text-green-300'
+}
+
+function cellLevelLabel(level) {
+  if (level === 'error') return 'Проблема'
+  if (level === 'warning') return 'Увага'
+  return 'Норма'
+}
+
 const batteryValue = computed(() => {
   if (!data.value) return '—'
   return `${data.value.batteryPercent}%`
@@ -101,10 +151,18 @@ const cells = computed(() => {
     { label: 'Банка 4', value: data.value.cell4Mv }
   ]
 
-  return raw.map((cell) => ({
-    ...cell,
-    percent: normalizeCellMv(cell.value)
-  }))
+  const statuses = data.value.cells ?? []
+
+  return raw.map((cell, index) => {
+    const st = statuses[index]
+
+    return {
+      ...cell,
+      percent: normalizeCellMv(cell.value),
+      level: st?.level ?? 'ok',
+      message: st?.message ?? ''
+    }
+  })
 })
 
 const deltaSeverityClass = computed(() => {
@@ -316,7 +374,41 @@ const cellDeltaChartStep = computed(() => {
 
     <template v-else-if="hasData">
       <div
-        v-if="ups?.stale"
+        v-if="status"
+        class="rounded-2xl border px-4 py-3 text-sm"
+        :class="statusStyle.box"
+      >
+        <div class="flex items-start gap-2">
+          <span class="shrink-0">{{ statusStyle.icon }}</span>
+          <div class="min-w-0">
+            <div class="font-semibold">{{ status.title }}</div>
+            <div v-if="status.level !== 'ok'" class="text-white/70 mt-1 break-words">
+              {{ status.message }}
+            </div>
+          </div>
+        </div>
+
+        <div v-if="status.alerts?.length" class="mt-3 space-y-2">
+          <div
+            v-for="alert in status.alerts"
+            :key="alert.code"
+            class="rounded-xl border px-3 py-2 text-xs break-words"
+            :class="alertStyle(alert.level)"
+          >
+            {{ alert.message }}
+          </div>
+        </div>
+
+        <div
+          v-if="!online && ups?.lastSuccessAt"
+          class="text-white/50 mt-2 text-xs"
+        >
+          Останні дані: {{ new Date(ups.lastSuccessAt).toLocaleString('uk-UA') }}
+        </div>
+      </div>
+
+      <div
+        v-if="ups?.stale && online"
         class="bg-yellow-500/10 border border-yellow-500/20 text-yellow-300 rounded-2xl px-4 py-3 text-sm"
       >
         <div>Дані UPS застаріли.</div>
@@ -339,7 +431,7 @@ const cellDeltaChartStep = computed(() => {
         class="space-y-3 transition-opacity duration-200"
         :class="refreshing ? 'opacity-[0.92]' : 'opacity-100'"
       >
-        <div class="bg-panel rounded-3xl border border-white/10 shadow-custom p-4 relative overflow-hidden">
+        <div v-if="online" class="bg-panel rounded-3xl border border-white/10 shadow-custom p-4 relative overflow-hidden">
           <div v-if="refreshing" class="refresh-sheen" />
 
           <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -404,7 +496,7 @@ const cellDeltaChartStep = computed(() => {
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
+        <div v-if="online" class="grid grid-cols-2 gap-3">
           <div class="bg-panel rounded-2xl border border-white/10 shadow-custom p-3 relative overflow-hidden">
             <div v-if="refreshing" class="refresh-sheen" />
 
@@ -488,7 +580,7 @@ const cellDeltaChartStep = computed(() => {
           </div>
         </div>
 
-        <div class="bg-panel rounded-2xl border border-white/10 shadow-custom p-4 relative overflow-hidden">
+        <div v-if="online" class="bg-panel rounded-2xl border border-white/10 shadow-custom p-4 relative overflow-hidden">
           <div v-if="refreshing" class="refresh-sheen" />
 
           <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-4">
@@ -513,10 +605,16 @@ const cellDeltaChartStep = computed(() => {
             <div
               v-for="cell in cells"
               :key="cell.label"
-              class="rounded-xl border border-white/10 bg-white/5 p-3"
+              class="rounded-xl border p-3"
+              :class="cellLevelClass(cell.level)"
             >
               <div class="flex items-center justify-between mb-2">
-                <span class="text-sm text-white/70">{{ cell.label }}</span>
+                <span class="text-sm text-white/70">
+                  {{ cell.label }}
+                  <span class="ml-1 text-xs font-medium" :class="cellLevelText(cell.level)">
+                    · {{ cellLevelLabel(cell.level) }}
+                  </span>
+                </span>
                 <span class="text-sm font-semibold text-white">{{ cell.value }} mV</span>
               </div>
 
@@ -525,6 +623,13 @@ const cellDeltaChartStep = computed(() => {
                 :showValue="false"
                 class="ups-cell-bar"
               />
+
+              <div
+                v-if="cell.message && cell.level !== 'ok'"
+                class="mt-2 text-xs text-white/60"
+              >
+                {{ cell.message }}
+              </div>
             </div>
           </div>
         </div>
@@ -592,7 +697,7 @@ const cellDeltaChartStep = computed(() => {
           </div>
         </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div v-if="online" class="grid grid-cols-1 lg:grid-cols-2 gap-3">
           <div class="bg-panel rounded-2xl border border-white/10 shadow-custom p-4 relative overflow-hidden">
             <div v-if="refreshing" class="refresh-sheen" />
 

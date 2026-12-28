@@ -7,6 +7,8 @@ type Response struct {
 	Error         string   `json:"error,omitempty"`
 	Stale         bool     `json:"stale"`
 	LastSuccessAt string   `json:"lastSuccessAt,omitempty"`
+	HasData       bool     `json:"hasData"`
+	Status        Status   `json:"status"`
 }
 
 type Snapshot struct {
@@ -40,6 +42,8 @@ type Snapshot struct {
 
 	CommText     string `json:"commText"`
 	FirmwareText string `json:"firmwareText"`
+
+	Cells []CellStatus `json:"cells"`
 }
 
 type BatteryResponse struct {
@@ -49,6 +53,9 @@ type BatteryResponse struct {
 	Error          string `json:"error,omitempty"`
 	Stale          bool   `json:"stale"`
 	LastSuccessAt  string `json:"lastSuccessAt,omitempty"`
+	Offline        bool   `json:"offline"`
+	StatusCode     string `json:"statusCode,omitempty"`
+	StatusLevel    string `json:"statusLevel,omitempty"`
 }
 
 type HistoryPoint struct {
