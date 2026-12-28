@@ -351,6 +351,7 @@ onBeforeUnmount(() => {
     />
 
     <DeviceHero
+      v-show="activeTab !== 'notifications'"
       :title="heroTitle"
       :subtitle="lastUpdated"
       :status="status"
@@ -414,8 +415,12 @@ onBeforeUnmount(() => {
     <NotificationsView
       v-if="activeTab === 'notifications'"
       :items="notifications.items.value"
+      :has-more="notifications.hasMore.value"
       :loaded="notifications.loaded.value"
+      :loading="notifications.loading.value"
       :error="notifications.error.value"
+      :new-since="notifications.newSince.value"
+      @load-more="notifications.loadMore"
       @remove="notifications.remove"
       @clear="notifications.clear"
     />

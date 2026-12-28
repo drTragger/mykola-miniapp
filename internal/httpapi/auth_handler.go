@@ -18,7 +18,8 @@ import (
 )
 
 const (
-	maxAuthBody = 64 << 10
+	maxAuthBody   = 64 << 10
+	inboxPageSize = 30
 	// Shutdown and reboot need a passkey check this recent.
 	powerPasskeyMaxAge = 5 * time.Minute
 )
@@ -163,6 +164,7 @@ func registerPushRoutes(mux *http.ServeMux, svc *push.Service) {
 		// Delivery outlives this request, so it must not use the request context.
 		if err := svc.Broadcast(context.Background(), push.Message{
 			Title: "Mykola Hub", Body: "Сповіщення працюють 🎉", URL: "/", Tag: "test",
+			Source: "app", Level: push.LevelInfo,
 		}); err != nil {
 			writeJSON(w, http.StatusInternalServerError, apiError{err.Error()})
 			return
@@ -173,12 +175,23 @@ func registerPushRoutes(mux *http.ServeMux, svc *push.Service) {
 
 func registerInboxRoutes(mux *http.ServeMux, svc *push.Service) {
 	mux.HandleFunc("GET /api/notifications", func(w http.ResponseWriter, r *http.Request) {
-		items, err := svc.Notifications()
+		before, _ := strconv.ParseInt(r.URL.Query().Get("before"), 10, 64)
+		items, more, err := svc.Notifications(before, inboxPageSize)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, apiError{err.Error()})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": items})
+		writeJSON(w, http.StatusOK, map[string]any{"items": items, "hasMore": more})
+	})
+
+	mux.HandleFunc("GET /api/notifications/unread", func(w http.ResponseWriter, r *http.Request) {
+		after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		count, latest, err := svc.Unread(after)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, apiError{err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]int64{"count": count, "latestId": latest})
 	})
 
 	remove := func(param string, fn func(int64) error) http.HandlerFunc {

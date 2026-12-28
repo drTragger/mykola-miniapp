@@ -116,20 +116,31 @@ func TestDownloadNotifications(t *testing.T) {
 	}
 
 	// Two announced downloads and two direct messages, recorded once each regardless of retries.
-	items, err := svc.Notifications()
+	items, _, err := svc.Notifications(0, 100)
 	if err != nil || len(items) != 4 || items[0].ID < items[1].ID {
 		t.Fatalf("inbox: %v %v", items, err)
+	}
+	page, more, err := svc.Notifications(0, 3)
+	if err != nil || len(page) != 3 || !more {
+		t.Fatalf("first page: %v %v %v", page, more, err)
+	}
+	page, more, err = svc.Notifications(page[2].ID, 3)
+	if err != nil || len(page) != 1 || more || page[0].ID != items[3].ID {
+		t.Fatalf("last page: %v %v %v", page, more, err)
+	}
+	if n, latest, err := svc.Unread(items[2].ID); err != nil || n != 2 || latest != items[0].ID {
+		t.Fatalf("unread: %d %d %v", n, latest, err)
 	}
 	if err := svc.ClearNotifications(items[1].ID); err != nil {
 		t.Fatal(err)
 	}
-	if left, _ := svc.Notifications(); len(left) != 1 || left[0].ID != items[0].ID {
+	if left, _, _ := svc.Notifications(0, 100); len(left) != 1 || left[0].ID != items[0].ID {
 		t.Fatalf("clear must keep newer entries: %v", left)
 	}
 	if err := svc.DeleteNotification(items[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	if left, _ := svc.Notifications(); len(left) != 0 {
+	if left, _, _ := svc.Notifications(0, 100); len(left) != 0 {
 		t.Fatalf("delete: %v", left)
 	}
 }

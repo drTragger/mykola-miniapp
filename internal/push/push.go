@@ -19,11 +19,23 @@ import (
 	"github.com/drTragger/mykola-miniapp/internal/store"
 )
 
+const (
+	LevelInfo     = "info"
+	LevelSuccess  = "success"
+	LevelWarning  = "warning"
+	LevelCritical = "critical"
+)
+
 type Message struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
 	URL   string `json:"url"`
 	Tag   string `json:"tag,omitempty"`
+
+	// Shown only on the notifications page, not sent in the push.
+	Source string `json:"-"`
+	Level  string `json:"-"`
+	Image  string `json:"-"`
 }
 
 type Service struct {

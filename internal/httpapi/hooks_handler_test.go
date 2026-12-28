@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -65,7 +66,7 @@ func TestHooks(t *testing.T) {
 
 func TestTextHook(t *testing.T) {
 	var got push.Message
-	h := textHook("secret", func(_ context.Context, m push.Message) error { got = m; return nil })
+	h := textHook("secret", "ups", func(_ context.Context, m push.Message) error { got = m; return nil })
 	for text, want := range map[string]push.Message{
 		"🔋 *Перехід на батарею*: 98% • 5 год":                     {Title: "🔋 Перехід на батарею", Body: "98% • 5 год"},
 		"⚠️ *UPS не відповідає по I2C*. Можливо завис контролер.": {Title: "⚠️ UPS не відповідає по I2C", Body: "Можливо завис контролер."},
@@ -83,5 +84,29 @@ func TestTextHook(t *testing.T) {
 				t.Fatalf("%q auth %q: code %d, got %+v", text, auth, w.Code, got)
 			}
 		}
+	}
+}
+
+func TestMessageDetails(t *testing.T) {
+	for text, want := range map[string][2]string{
+		"⛔ */data*: fsck":                        {"disk", push.LevelCritical},
+		"✅ *Диск /data відновлено*, ok":          {"disk", push.LevelSuccess},
+		"⚠️ *mykola-1*: температура CPU: *76°C*": {"temperature", push.LevelWarning},
+		"⚠️ *Бекап не вдався*: x":                {"backup", push.LevelWarning},
+		"щось": {"system", push.LevelInfo},
+	} {
+		if m := textMessage("system", text); m.Source != want[0] || m.Level != want[1] {
+			t.Errorf("%q: %s %s", text, m.Source, m.Level)
+		}
+	}
+
+	var e arrEvent
+	if err := json.Unmarshal([]byte(`{"eventType":"Download","movie":{"title":"Dune","images":[
+		{"coverType":"fanart","remoteUrl":"https://x/f.jpg"},
+		{"coverType":"poster","remoteUrl":"https://image.tmdb.org/t/p/original/p.jpg"}]}}`), &e); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := arrMessage("radarr", e); m.Image != "https://image.tmdb.org/t/p/w185/p.jpg" || m.Level != push.LevelSuccess {
+		t.Fatalf("poster: %+v", m)
 	}
 }

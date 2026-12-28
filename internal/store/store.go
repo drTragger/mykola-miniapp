@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS notifications (
 	id INTEGER PRIMARY KEY AUTOINCREMENT, created_at INTEGER NOT NULL,
-	title TEXT NOT NULL, body TEXT NOT NULL, url TEXT NOT NULL
+	title TEXT NOT NULL, body TEXT NOT NULL, url TEXT NOT NULL,
+	source TEXT NOT NULL DEFAULT '', level TEXT NOT NULL DEFAULT '', image TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS seen_downloads (
 	hash TEXT NOT NULL, completed_on INTEGER NOT NULL, PRIMARY KEY (hash, completed_on)
@@ -52,6 +53,20 @@ func Open(path string) (*sql.DB, error) {
 	if _, err := db.Exec(schema); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("create auth schema: %w", err)
+	}
+	// Databases created before these columns existed.
+	for _, column := range []string{"source", "level", "image"} {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('notifications') WHERE name = ?`, column).Scan(&n); err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		if n == 0 {
+			if _, err := db.Exec(`ALTER TABLE notifications ADD COLUMN ` + column + ` TEXT NOT NULL DEFAULT ''`); err != nil {
+				_ = db.Close()
+				return nil, fmt.Errorf("add column %s: %w", column, err)
+			}
+		}
 	}
 	return db, nil
 }

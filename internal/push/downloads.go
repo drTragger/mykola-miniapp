@@ -72,6 +72,7 @@ func (s *Service) checkDownloads(ctx context.Context, lister TorrentLister, mana
 		}
 		if err := s.Broadcast(ctx, Message{
 			Title: "✅ Завантажено", Body: t.Name, URL: "/?tab=qbittorrent", Tag: "download-" + t.Hash,
+			Source: "qbittorrent", Level: LevelSuccess,
 		}); err != nil {
 			return err
 		}

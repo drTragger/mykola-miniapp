@@ -15,10 +15,16 @@ import (
 
 const maxHookBody = 1 << 20
 
+type arrImage struct {
+	CoverType string `json:"coverType"`
+	RemoteURL string `json:"remoteUrl"`
+}
+
 type arrEvent struct {
 	EventType string `json:"eventType"`
 	Series    *struct {
-		Title string `json:"title"`
+		Title  string     `json:"title"`
+		Images []arrImage `json:"images"`
 	} `json:"series"`
 	Episodes []struct {
 		Season int    `json:"seasonNumber"`
@@ -26,8 +32,9 @@ type arrEvent struct {
 		Title  string `json:"title"`
 	} `json:"episodes"`
 	Movie *struct {
-		Title string `json:"title"`
-		Year  int    `json:"year"`
+		Title  string     `json:"title"`
+		Year   int        `json:"year"`
+		Images []arrImage `json:"images"`
 	} `json:"movie"`
 	DownloadInfo struct {
 		Title string `json:"title"`
@@ -39,6 +46,7 @@ type seerrEvent struct {
 	Type    string `json:"notification_type"`
 	Subject string `json:"subject"`
 	Message string `json:"message"`
+	Image   string `json:"image"`
 	Request *struct {
 		By string `json:"requestedBy_username"`
 	} `json:"request"`
@@ -89,6 +97,10 @@ func hooksHandler(token string, notify func(context.Context, push.Message) error
 		}
 		if ok {
 			msg.URL = "/?tab=notifications"
+			msg.Source = source
+			if !strings.HasPrefix(msg.Image, "https://") {
+				msg.Image = ""
+			}
 			// Delivery outlives this request, so it must not use the request context.
 			if err := notify(context.Background(), msg); err != nil {
 				log.Printf("hook %s: %v", source, err)
@@ -101,7 +113,7 @@ func hooksHandler(token string, notify func(context.Context, push.Message) error
 }
 
 // textHook accepts the text host watchdogs (UPS, disk, temperature) also send to Telegram: "⚠️ *Title*: details".
-func textHook(token string, notify func(context.Context, push.Message) error) http.HandlerFunc {
+func textHook(token, source string, notify func(context.Context, push.Message) error) http.HandlerFunc {
 	authorized := hookAuth(token)
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -115,7 +127,7 @@ func textHook(token string, notify func(context.Context, push.Message) error) ht
 			writeJSON(w, http.StatusBadRequest, apiError{"text is required"})
 			return
 		}
-		msg := textMessage(text)
+		msg := textMessage(source, text)
 		msg.URL = "/?tab=notifications"
 		if err := notify(context.Background(), msg); err != nil {
 			log.Printf("hook text: %v", err)
@@ -126,12 +138,33 @@ func textHook(token string, notify func(context.Context, push.Message) error) ht
 	}
 }
 
-func textMessage(text string) push.Message {
-	parts := strings.SplitN(text, "*", 3)
-	if len(parts) != 3 {
-		return push.Message{Title: "Mykola", Body: text}
+func textMessage(source, text string) push.Message {
+	msg := push.Message{Title: "Mykola", Body: text, Source: source, Level: push.LevelInfo}
+	if parts := strings.SplitN(text, "*", 3); len(parts) == 3 {
+		msg.Title = parts[0] + parts[1]
+		msg.Body = strings.TrimLeft(strings.ReplaceAll(parts[2], "*", ""), ":. ")
 	}
-	return push.Message{Title: parts[0] + parts[1], Body: strings.TrimLeft(strings.ReplaceAll(parts[2], "*", ""), ":. ")}
+
+	// The scripts mark severity with the leading emoji.
+	for prefix, level := range map[string]string{
+		"⛔": push.LevelCritical, "🚨": push.LevelCritical, "🛑": push.LevelCritical,
+		"⚠": push.LevelWarning, "🔋": push.LevelWarning, "✅": push.LevelSuccess,
+	} {
+		if strings.HasPrefix(text, prefix) {
+			msg.Level = level
+		}
+	}
+	if source == "system" {
+		switch {
+		case strings.Contains(text, "/data*") || strings.Contains(text, "Диск /data"):
+			msg.Source = "disk"
+		case strings.Contains(text, "CPU") || strings.Contains(text, "°C"):
+			msg.Source = "temperature"
+		case strings.Contains(strings.ToLower(text), "бекап"):
+			msg.Source = "backup"
+		}
+	}
+	return msg
 }
 
 // hookAuth accepts the token as a Bearer header or, for apps that cannot set
@@ -153,22 +186,38 @@ func arrMessage(source string, e arrEvent) (push.Message, bool) {
 
 	switch e.EventType {
 	case "Test":
-		return push.Message{Title: app, Body: "Сповіщення підключено 🎉"}, true
+		return push.Message{Title: app, Body: "Сповіщення підключено 🎉", Level: push.LevelInfo}, true
 	case "Download":
 		if e.Movie != nil {
-			return push.Message{Title: "🎬 Можна дивитися", Body: arrSubject(e)}, true
+			return push.Message{Title: "🎬 Можна дивитися", Body: arrSubject(e), Level: push.LevelSuccess, Image: arrPoster(e)}, true
 		}
-		return push.Message{Title: "📺 Можна дивитися", Body: arrSubject(e)}, true
+		return push.Message{Title: "📺 Можна дивитися", Body: arrSubject(e), Level: push.LevelSuccess, Image: arrPoster(e)}, true
 	case "ManualInteractionRequired":
-		return push.Message{Title: "⚠️ " + app + ": потрібна твоя дія", Body: arrSubject(e)}, true
+		return push.Message{Title: "⚠️ " + app + ": потрібна твоя дія", Body: arrSubject(e), Level: push.LevelWarning, Image: arrPoster(e)}, true
 	case "Health":
-		return push.Message{Title: "⚠️ " + app + ": проблема", Body: e.Message}, true
+		return push.Message{Title: "⚠️ " + app + ": проблема", Body: e.Message, Level: push.LevelWarning}, true
 	case "ApplicationUpdate":
-		return push.Message{Title: "⬆️ " + app + " оновлено", Body: e.Message}, true
+		return push.Message{Title: "⬆️ " + app + " оновлено", Body: e.Message, Level: push.LevelInfo}, true
 	case "HealthRestored":
-		return push.Message{Title: "✅ " + app + ": проблему усунуто", Body: e.Message}, true
+		return push.Message{Title: "✅ " + app + ": проблему усунуто", Body: e.Message, Level: push.LevelSuccess}, true
 	}
 	return push.Message{}, false
+}
+
+func arrPoster(e arrEvent) string {
+	var images []arrImage
+	if e.Movie != nil {
+		images = e.Movie.Images
+	} else if e.Series != nil {
+		images = e.Series.Images
+	}
+	for _, image := range images {
+		if image.CoverType == "poster" {
+			// TMDB serves the original by default; the page shows a thumbnail.
+			return strings.Replace(image.RemoteURL, "/t/p/original/", "/t/p/w185/", 1)
+		}
+	}
+	return ""
 }
 
 func arrSubject(e arrEvent) string {
@@ -207,25 +256,25 @@ func seerrMessage(e seerrEvent) (push.Message, bool) {
 
 	switch e.Type {
 	case "TEST_NOTIFICATION":
-		return push.Message{Title: "Jellyseerr", Body: "Сповіщення підключено 🎉"}, true
+		return push.Message{Title: "Jellyseerr", Body: "Сповіщення підключено 🎉", Level: push.LevelInfo}, true
 	case "MEDIA_PENDING":
-		return push.Message{Title: "🙋 Новий запит", Body: body}, true
+		return push.Message{Title: "🙋 Новий запит", Body: body, Level: push.LevelInfo, Image: e.Image}, true
 	case "MEDIA_APPROVED", "MEDIA_AUTO_APPROVED":
-		return push.Message{Title: "👍 Запит схвалено", Body: body}, true
+		return push.Message{Title: "👍 Запит схвалено", Body: body, Level: push.LevelSuccess, Image: e.Image}, true
 	case "MEDIA_FAILED":
-		return push.Message{Title: "⚠️ Запит не вдалося виконати", Body: body}, true
+		return push.Message{Title: "⚠️ Запит не вдалося виконати", Body: body, Level: push.LevelWarning, Image: e.Image}, true
 	case "ISSUE_CREATED":
-		return push.Message{Title: "🛠 Нова проблема", Body: withDetail(e.Subject, e.Message)}, true
+		return push.Message{Title: "🛠 Нова проблема", Body: withDetail(e.Subject, e.Message), Level: push.LevelWarning, Image: e.Image}, true
 	case "ISSUE_REOPENED":
-		return push.Message{Title: "🛠 Проблему відкрито знову", Body: withDetail(e.Subject, e.Message)}, true
+		return push.Message{Title: "🛠 Проблему відкрито знову", Body: withDetail(e.Subject, e.Message), Level: push.LevelWarning, Image: e.Image}, true
 	case "ISSUE_RESOLVED":
-		return push.Message{Title: "✅ Проблему вирішено", Body: e.Subject}, true
+		return push.Message{Title: "✅ Проблему вирішено", Body: e.Subject, Level: push.LevelSuccess, Image: e.Image}, true
 	case "ISSUE_COMMENT":
 		detail := e.Message
 		if e.Comment != nil {
 			detail = e.Comment.By + ": " + e.Comment.Message
 		}
-		return push.Message{Title: "💬 Коментар до проблеми", Body: withDetail(e.Subject, detail)}, true
+		return push.Message{Title: "💬 Коментар до проблеми", Body: withDetail(e.Subject, detail), Level: push.LevelInfo, Image: e.Image}, true
 	}
 	return push.Message{}, false
 }
