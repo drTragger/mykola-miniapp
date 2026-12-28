@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""Nightly backup of configuration and databases to /data and a USB stick.
+"""Backup of configuration and databases to /data and a USB stick.
+
+  mykola-backup        nightly: archive on /data, plus a copy on the stick if it is plugged in
+  mykola-backup usb    copy the newest archive to the stick; udev starts it when the stick appears
 
 /data gets a plain root-only archive, the stick a GPG-encrypted copy of it.
 Only the listed paths are copied: the backup can never include itself.
 Restore: see README.txt on the stick.
 """
-import datetime, glob, hashlib, os, re, shutil, subprocess, sys, tempfile, urllib.parse, urllib.request
+import datetime, fcntl, glob, hashlib, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 
 DATA_MOUNT, DATA_UUID = "/data", "5229dbaf-2b52-46bb-a903-f0a7a02306d7"
 DEST = "/data/backups"
 USB_DEV, USB_MOUNT = "/dev/disk/by-uuid/EF6D-7623", "/mnt/mykola-usb"
 USB_DIR = "mykola-backup"
 PASS_FILE = "/etc/mykola-backup.pass"
-HOOK_URL, HOOK_HEADER = "http://127.0.0.1:8090/api/hooks/system", "/etc/mykola-pwa.header"
+HOOK_URL = os.environ.get("PWA_HOOK_URL", "http://127.0.0.1:8090/api/hooks/system")
+HOOK_HEADER = "/etc/mykola-pwa.header"
+LOCK_FILE = "/run/mykola-backup.lock"
 KEEP_DAILY, KEEP_WEEKLY = 7, 4
 
 PATHS = """
@@ -40,11 +45,11 @@ def log(msg):
     print(msg, flush=True)
 
 
-def notify(title, body):
+def notify(title, body, icon="⚠️"):
     try:
         with open(HOOK_HEADER) as f:
             key, value = f.read().strip().split(": ", 1)
-        data = urllib.parse.urlencode({"text": f"⚠️ *{title}*: {body}"}).encode()
+        data = urllib.parse.urlencode({"text": f"{icon} *{title}*: {body}"}).encode()
         urllib.request.urlopen(urllib.request.Request(HOOK_URL, data=data, headers={key: value}), timeout=10).close()
     except Exception as e:
         log(f"push failed: {e}")
@@ -185,8 +190,6 @@ def mount_usb():
 
 
 def copy_to_usb(archive):
-    if not os.path.exists(USB_DEV):
-        raise RuntimeError("флешку не підключено")
     if os.path.ismount(USB_MOUNT):
         run("umount", USB_MOUNT)
     mount_usb()
@@ -232,10 +235,29 @@ and delete old *-wal and *-shm files next to a restored database.
 """
 
 
-def main():
-    os.umask(0o077)
+def data_mounted():
     source = subprocess.run(["findmnt", "-no", "UUID", "--mountpoint", DATA_MOUNT], capture_output=True, text=True).stdout.strip()
-    if source != DATA_UUID:
+    return source == DATA_UUID
+
+
+def usb_copy():
+    # The stick can appear during boot, before /data is mounted.
+    for _ in range(60):
+        if data_mounted():
+            break
+        time.sleep(5)
+    else:
+        raise RuntimeError("диск /data не змонтовано")
+    archives = sorted(n for n in os.listdir(DEST) if NAME.match(n))
+    if not archives:
+        raise RuntimeError("на /data ще немає бекапу")
+    copy_to_usb(f"{DEST}/{archives[-1]}")
+    notify("Бекап скопійовано на флешку", "копію перевірено, флешку можна виймати", "✅")
+    return 0
+
+
+def nightly():
+    if not data_mounted():
         raise RuntimeError("диск /data не змонтовано")
     os.makedirs(DEST, mode=0o700, exist_ok=True)
     os.chmod(DEST, 0o700)
@@ -247,11 +269,14 @@ def main():
     archive = f"{DEST}/mykola-{datetime.datetime.now():%Y-%m-%d_%H%M%S}.tar.zst"
     make_archive(archive)
     prune(DEST)
-    try:
-        copy_to_usb(archive)
-    except Exception as e:
-        log(f"usb: {e}")
-        problems.append(f"копія на флешку не записалася ({e})")
+    if os.path.exists(USB_DEV):
+        try:
+            copy_to_usb(archive)
+        except Exception as e:
+            log(f"usb: {e}")
+            problems.append(f"копія на флешку не записалася ({e})")
+    else:
+        log("no stick, archive only")
     if problems:
         notify("Бекап зроблено із зауваженнями", "; ".join(problems))
         return 1
@@ -259,10 +284,20 @@ def main():
     return 0
 
 
+def main(args):
+    if args not in ([], ["usb"]):
+        print("usage: mykola-backup [usb]", file=sys.stderr)
+        return 2
+    os.umask(0o077)
+    with open(LOCK_FILE, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return usb_copy() if args else nightly()
+
+
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        sys.exit(main(sys.argv[1:]))
     except Exception as e:
         log(f"FAILED: {e}")
-        notify("Бекап не вдався", str(e))
+        notify("Копія на флешку не вдалася" if sys.argv[1:] else "Бекап не вдався", str(e))
         sys.exit(1)

@@ -1,0 +1,2 @@
+# Start the backup copy when the backup stick is plugged in.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_UUID}=="EF6D-7623", TAG+="systemd", ENV{SYSTEMD_WANTS}+="mykola-backup-usb.service"

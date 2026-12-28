@@ -1,0 +1,10 @@
+[Unit]
+Description=Copy the newest Mykola backup to the USB stick
+After=mykola-miniapp.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mykola-backup usb
+TimeoutStartSec=1h
+Nice=15
+IOSchedulingClass=idle

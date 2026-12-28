@@ -12,7 +12,7 @@
 | `mykola-disk-health` | Щогодини порівнює показники SMART обох дисків і повідомляє, якщо помилок побільшало |
 | `mykola-vpn-port` | Щохвилини подовжує порт Proton VPN і ставить той самий порт у qBittorrent |
 | `mykola-vpn-routing` | Спрямовує qBittorrent, Prowlarr, Radarr і Sonarr через VPN |
-| `mykola-backup` | Щоночі робить бекап на `/data` і зашифровану копію на флешку |
+| `mykola-backup` | Щоночі робить бекап на `/data`. Коли вставити флешку, копіює на неї останній бекап і надсилає сповіщення, що її можна виймати |
 
 UUID дисків у `mykola-data-mount-watch` і `mykola-backup` прив'язані до конкретного сервера.
 
