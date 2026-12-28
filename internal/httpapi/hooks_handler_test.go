@@ -91,6 +91,8 @@ func TestMessageDetails(t *testing.T) {
 	for text, want := range map[string][2]string{
 		"⛔ */data*: fsck":                        {"disk", push.LevelCritical},
 		"✅ *Диск /data відновлено*, ok":          {"disk", push.LevelSuccess},
+		"⚠️ *Диск /data: нові помилки*: 1 → 2":   {"disk", push.LevelWarning},
+		"⛔ *Системний диск виходить з ладу*: x":  {"disk", push.LevelCritical},
 		"⚠️ *mykola-1*: температура CPU: *76°C*": {"temperature", push.LevelWarning},
 		"⚠️ *Бекап не вдався*: x":                {"backup", push.LevelWarning},
 		"щось": {"system", push.LevelInfo},

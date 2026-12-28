@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Watches the SMART counters of both disks and sends a push when they get worse.
+
+  mykola-diskwatch        compare with the last run (hourly, from the timer)
+  mykola-diskwatch scan   read every file on /data to find damaged ones; takes hours
+"""
+
+import json
+import os
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+STATE = Path(os.environ.get("STATE_FILE", "/var/lib/mykola-diskwatch/state.json"))
+HOOK_URL = os.environ.get("PWA_HOOK_URL", "http://127.0.0.1:8090/api/hooks/system")
+HEADER_FILE = Path(os.environ.get("PWA_HEADER_FILE", "/etc/mykola-pwa.header"))
+DATA = os.environ.get("DATA_DIR", "/data")
+DISKS = {"/data": ["-d", "sat"], "/": []}  # mount point: smartctl options for its disk
+NAMES = {"/data": "Диск /data", "/": "Системний диск"}
+# A disk that cannot be read once is no news, half a day in a row is.
+FAILED_RUNS_LIMIT = 12
+LABELS = {
+    "reallocated": "замінені блоки",
+    "uncorrectable": "помилки читання",
+    "interface": "помилки кабелю або адаптера",
+    "spare_used": "використаний запас, %",
+}
+BLOCK = 4 << 20
+
+
+def notify(text):
+    name, value = HEADER_FILE.read_text().strip().split(": ", 1)
+    data = urllib.parse.urlencode({"text": text}).encode()
+    urllib.request.urlopen(urllib.request.Request(HOOK_URL, data, {name: value}), timeout=10).close()
+
+
+def run(*args):
+    return subprocess.run(args, capture_output=True, text=True, timeout=60, check=False).stdout
+
+
+def disk_of(mountpoint):
+    partition = run("findmnt", "-n", "-o", "SOURCE", mountpoint).strip()
+    parent = run("lsblk", "-n", "-d", "-o", "PKNAME", partition).strip()
+    if not parent:
+        raise RuntimeError(f"no disk for {mountpoint}")
+    return f"/dev/{parent}"
+
+
+def parse(report):
+    """Returns the counters that should never grow, plus the disk's own verdict."""
+    healthy = report["smart_status"]["passed"]
+    if "nvme_smart_health_information_log" in report:
+        log = report["nvme_smart_health_information_log"]
+        return {
+            "healthy": healthy and log["critical_warning"] == 0,
+            "uncorrectable": log["media_errors"],
+            "spare_used": 100 - log["available_spare"],
+        }
+    raw = {a["id"]: a["raw"]["value"] for a in report["ata_smart_attributes"]["table"]}
+    return {
+        "healthy": healthy,
+        "reallocated": raw[5],
+        "uncorrectable": raw[187],
+        "interface": raw.get(199, 0),
+    }
+
+
+def read_counters(mountpoint):
+    # Only -H and -A: heavier requests can hang the USB bridge.
+    return parse(json.loads(run("smartctl", "-j", "-H", "-A", *DISKS[mountpoint], disk_of(mountpoint))))
+
+
+def compare(name, old, new):
+    """Returns the message to send, or None."""
+    if not new["healthy"] and old.get("healthy", True):
+        return f"⛔ *{name} виходить з ладу*: він сам повідомляє про несправність. Скопіюй важливе й заміни його."
+    grown = [
+        f"{label}: {old[key]} → {new[key]}"
+        for key, label in LABELS.items()
+        if key in old and key in new and new[key] > old[key]
+    ]
+    return f"⚠️ *{name}: нові помилки*: {', '.join(grown)}" if grown else None
+
+
+def check():
+    state = json.loads(STATE.read_text()) if STATE.exists() else {}
+    for mountpoint, name in NAMES.items():
+        old = state.get(mountpoint, {})
+        try:
+            new = {**read_counters(mountpoint), "failed_runs": 0}
+            message = compare(name, old, new)
+        except (KeyError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+            new = {**old, "failed_runs": old.get("failed_runs", 0) + 1}
+            print(f"{mountpoint}: cannot read SMART: {error!r}", file=sys.stderr)
+            message = None
+            if new["failed_runs"] == FAILED_RUNS_LIMIT:
+                message = f"⚠️ *{name}*: уже пів дня не вдається прочитати його стан"
+        if message:
+            print(message)
+            try:
+                notify(message)
+            except (OSError, ValueError) as error:
+                # Keep the old numbers, so the next run tries again.
+                print(f"push failed: {error}", file=sys.stderr)
+                continue
+        state[mountpoint] = new
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    temporary = STATE.with_suffix(".tmp")
+    temporary.write_text(json.dumps(state, indent=2))
+    temporary.replace(STATE)
+
+
+def read_file(path):
+    # Past the page cache: the disk itself must answer.
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    total = 0
+    try:
+        os.posix_fadvise(descriptor, 0, 0, os.POSIX_FADV_DONTNEED)
+        while chunk := os.read(descriptor, BLOCK):
+            total += len(chunk)
+            os.posix_fadvise(descriptor, 0, total, os.POSIX_FADV_DONTNEED)
+    finally:
+        os.close(descriptor)
+    return total
+
+
+def scan():
+    seen, damaged, total = set(), [], 0
+    for folder, _, files in os.walk(DATA, onerror=lambda e: damaged.append(e.filename)):
+        for file in files:
+            path = os.path.join(folder, file)
+            try:
+                info = os.lstat(path)
+                # The library is hard-linked to the downloads: read each file once.
+                if not os.path.isfile(path) or os.path.islink(path) or info.st_ino in seen:
+                    continue
+                seen.add(info.st_ino)
+                total += read_file(path)
+            except FileNotFoundError:
+                continue  # deleted in the meantime
+            except OSError as error:
+                damaged.append(path)
+                print(f"DAMAGED {path}: {error}", flush=True)
+    size = f"{total / 1e12:.2f} ТБ"
+    print(f"read {len(seen)} files, {total} bytes, damaged {len(damaged)}")
+    if damaged:
+        names = "\n".join(os.path.basename(path) for path in damaged[:5])
+        notify(f"⛔ *Диск /data: пошкоджені файли*: {len(damaged)}\n{names}")
+    else:
+        notify(f"✅ *Диск /data перевірено*: прочитано {size}, пошкоджених файлів немає")
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["scan"]:
+        scan()
+    elif not sys.argv[1:]:
+        check()
+    else:
+        sys.exit(__doc__)

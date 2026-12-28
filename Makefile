@@ -71,12 +71,13 @@ server-check:
 	python3 -c "import ast; ast.parse(open('server/set-telegram-token').read())"
 	for f in server/scripts/*.sh; do bash -n $$f || exit 1; done
 	python3 -c "import ast; ast.parse(open('server/scripts/mykola-backup').read())"
+	python3 -B server/tests/test_diskwatch.py
 
 server-install: server-check
 	sudo install -o root -g root -m 755 server/scripts/*.sh /usr/local/bin/
-	sudo install -o root -g root -m 700 server/scripts/mykola-backup /usr/local/sbin/
+	sudo install -o root -g root -m 700 server/scripts/mykola-backup server/scripts/mykola-diskwatch /usr/local/sbin/
 	sudo install -o root -g root -m 644 server/polkit/*.rules /etc/polkit-1/rules.d/
 	sudo install -o root -g root -m 644 server/systemd/* /etc/systemd/system/
 	sudo systemctl daemon-reload
-	sudo systemctl enable --now mykola-hoststats.timer
+	sudo systemctl enable --now mykola-hoststats.timer mykola-diskwatch.timer
 	sudo systemctl restart mykola-upswatch

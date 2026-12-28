@@ -9,6 +9,7 @@
 | `mykola-tempwatch.sh` | Попереджає про перегрів, вимикає Raspberry Pi від 85 °C |
 | `mykola-datawatch.sh` | Повертає диск `/data`, якщо він відпав від USB |
 | `mykola-hoststats.sh` | Щохвилини читає температуру `/data` і стан VPN для miniapp, яка працює без прав root |
+| `mykola-diskwatch` | Щогодини порівнює показники SMART обох дисків і повідомляє, якщо помилок побільшало |
 | `mykola-backup` | Щоночі робить бекап на `/data` і зашифровану копію на флешку |
 
 UUID дисків у `mykola-datawatch.sh` і `mykola-backup` прив'язані до конкретного сервера.
@@ -19,9 +20,17 @@ UUID дисків у `mykola-datawatch.sh` і `mykola-backup` прив'язан�
 make server-install
 ```
 
-Команда оновлює скрипти, служби systemd (разом із `mykola-miniapp.service`) і правило polkit, вмикає `mykola-hoststats.timer` та перезапускає `mykola-upswatch`. Файлів нижче вона не чіпає. Зміни у службі miniapp почнуть діяти після `make restart`.
+Команда оновлює скрипти, служби systemd (разом із `mykola-miniapp.service`) і правило polkit, вмикає `mykola-hoststats.timer` і `mykola-diskwatch.timer` та перезапускає `mykola-upswatch`. Файлів нижче вона не чіпає. Зміни у службі miniapp почнуть діяти після `make restart`.
 
 Правило `polkit/50-mykola-power.rules` дозволяє користувачу `mykola` вимикати й перезавантажувати сервер без sudo. Служба miniapp пише лише у `storage/` і не може використати sudo.
+
+## Повна перевірка `/data`
+
+```bash
+sudo systemctl start --no-block mykola-diskscan
+```
+
+Читає кожен файл і нічого не змінює. Триває кілька годин, результат приходить сповіщенням.
 
 ## Файли, яких немає в git
 
@@ -38,5 +47,5 @@ make server-install
 На новому сервері після встановлення увімкни служби:
 
 ```bash
-sudo systemctl enable --now mykola-upswatch mykola-ups-powercut mykola-tempwatch.timer mykola-datawatch.timer mykola-hoststats.timer mykola-backup.timer mykola-miniapp
+sudo systemctl enable --now mykola-upswatch mykola-ups-powercut mykola-tempwatch.timer mykola-datawatch.timer mykola-hoststats.timer mykola-diskwatch.timer mykola-backup.timer mykola-miniapp
 ```

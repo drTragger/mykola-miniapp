@@ -1,0 +1,14 @@
+[Unit]
+Description=Read every file on /data to find damaged ones (start by hand)
+RequiresMountsFor=/data
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mykola-diskwatch scan
+Nice=19
+# Leaves most of the disk for Jellyfin and qBittorrent.
+IOReadBandwidthMax=/data 120M
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

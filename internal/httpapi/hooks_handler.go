@@ -156,7 +156,7 @@ func textMessage(source, text string) push.Message {
 	}
 	if source == "system" {
 		switch {
-		case strings.Contains(text, "/data*") || strings.Contains(text, "Диск /data"):
+		case strings.Contains(text, "/data*") || strings.Contains(text, "Диск /data") || strings.Contains(text, "Системний диск"):
 			msg.Source = "disk"
 		case strings.Contains(text, "CPU") || strings.Contains(text, "°C"):
 			msg.Source = "temperature"
