@@ -19,7 +19,7 @@ const items = [
 
 <template>
   <nav
-    class="fixed bottom-0 left-0 right-0 bg-panel border-t border-white/10 z-50"
+    class="fixed bottom-0 left-0 right-0 bg-panel border-t border-white/10 z-50 pb-[env(safe-area-inset-bottom)]"
   >
     <ul class="grid grid-cols-5 gap-2 px-3 py-3 max-w-[920px] mx-auto">
       <li v-for="item in items" :key="item.key">

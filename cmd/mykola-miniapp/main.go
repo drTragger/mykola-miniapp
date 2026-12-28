@@ -3,22 +3,67 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/drTragger/mykola-miniapp/internal/auth"
 	"github.com/drTragger/mykola-miniapp/internal/config"
 	"github.com/drTragger/mykola-miniapp/internal/httpapi"
 	"github.com/drTragger/mykola-miniapp/internal/metrics"
+	"github.com/drTragger/mykola-miniapp/internal/push"
+	"github.com/drTragger/mykola-miniapp/internal/qbittorrent"
+	"github.com/drTragger/mykola-miniapp/internal/store"
 	"github.com/drTragger/mykola-miniapp/internal/system"
 	"github.com/drTragger/mykola-miniapp/internal/telegram"
 	"github.com/drTragger/mykola-miniapp/internal/ups"
 )
 
 func main() {
+	authDB, err := store.Open(store.DefaultPath)
+	if err != nil {
+		log.Fatal("open auth db: ", err)
+	}
+	defer authDB.Close()
+
+	if len(os.Args) > 1 {
+		if os.Args[1] == "hook-token" {
+			token, err := auth.HookToken(authDB)
+			if err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println(token)
+			return
+		}
+		if os.Args[1] != "setup-code" {
+			log.Fatalf("unknown command %q (available: setup-code, hook-token)", os.Args[1])
+		}
+		code, err := auth.NewSetupCode(authDB)
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("Код для додавання пристрою (діє %d хв, одноразовий): %s\n", int(auth.SetupCodeTTL.Minutes()), code)
+		return
+	}
+
 	cfg := config.Load()
+
+	authSvc, err := auth.New(authDB, cfg.Auth.Origin)
+	if err != nil {
+		log.Fatal("init auth: ", err)
+	}
+	hookToken, err := auth.HookToken(authDB)
+	if err != nil {
+		log.Fatal("init hooks: ", err)
+	}
+	pushSvc, err := push.New(authDB, cfg.Push.Subject)
+	if err != nil {
+		log.Fatal("init push: ", err)
+	}
 
 	if err := metrics.InitHistory(); err != nil {
 		log.Fatal(err)
@@ -37,7 +82,13 @@ func main() {
 
 	go runTelegramBot(ctx, cfg)
 
-	handler, err := httpapi.NewRouter()
+	qbClient, err := qbittorrent.NewClient(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	go pushSvc.WatchDownloads(ctx, qbClient, cfg.QBittorrent.ManagedCategories)
+
+	handler, err := httpapi.NewRouter(cfg, authSvc, pushSvc, hookToken)
 	if err != nil {
 		log.Fatal(err)
 	}

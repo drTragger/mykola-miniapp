@@ -1,19 +1,22 @@
 package httpapi
 
 import (
+	"context"
 	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"time"
 
+	"github.com/drTragger/mykola-miniapp/internal/auth"
 	"github.com/drTragger/mykola-miniapp/internal/config"
+	"github.com/drTragger/mykola-miniapp/internal/push"
 	"github.com/drTragger/mykola-miniapp/internal/web"
 )
 
-func NewRouter() (http.Handler, error) {
-	cfg := config.Load()
+func NewRouter(cfg config.Config, authSvc *auth.Service, pushSvc *push.Service, hookToken string) (http.Handler, error) {
 
 	staticFiles, err := web.StaticFS()
 	if err != nil {
@@ -55,8 +58,15 @@ func NewRouter() (http.Handler, error) {
 		http.NotFound(w, r)
 	})
 
-	mux.Handle("/api/power", strictAdminAuth(cfg, http.HandlerFunc(powerHandler)))
-	mux.Handle("/api/", telegramAuthMiddleware(cfg, apiMux))
+	mux.Handle("/api/power", powerAuth(authSvc, cfg, http.HandlerFunc(powerHandler)))
+	mux.Handle("/api/", ownerAuth(authSvc, cfg, apiMux))
+	registerAuthRoutes(mux, authSvc)
+	registerPushRoutes(apiMux, pushSvc)
+	registerInboxRoutes(apiMux, pushSvc)
+	mux.Handle("POST /api/hooks/ups", upsHook(hookToken, func(ctx context.Context, m push.Message) error {
+		return pushSvc.BroadcastWait(ctx, m, 4*time.Second)
+	}))
+	mux.Handle("POST /api/hooks/{source}", hooksHandler(hookToken, pushSvc.Broadcast))
 	mux.Handle("/assets/", fileServer)
 
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +77,12 @@ func NewRouter() (http.Handler, error) {
 			return
 		}
 
-		if strings.HasPrefix(path, "assets/") {
+		// Root-level PWA files: sw.js, manifest, icons.
+		if info, err := fs.Stat(staticFiles, path); err == nil && !info.IsDir() {
+			w.Header().Set("Cache-Control", "no-cache")
+			if strings.HasSuffix(path, ".webmanifest") {
+				w.Header().Set("Content-Type", "application/manifest+json")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}
@@ -87,6 +102,7 @@ func serveIndex(w http.ResponseWriter, staticFiles fs.FS) {
 	defer file.Close()
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = io.Copy(w, file)
 }
 

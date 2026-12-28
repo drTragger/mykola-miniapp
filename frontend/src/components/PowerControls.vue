@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { sendPowerAction } from '../api/power'
+import { login } from '../api/auth'
 
 const tg = window.Telegram?.WebApp
 
@@ -28,6 +29,8 @@ async function run(action, confirmText, doneText) {
 
   busy.value = true
   try {
+    // Outside Telegram the server wants a fresh Face ID check for power actions.
+    if (!tg?.initData && !import.meta.env.DEV) await login()
     await sendPowerAction(action)
     message.value = doneText
   } catch (err) {

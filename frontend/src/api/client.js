@@ -14,7 +14,17 @@ function getHeaders(extra = {}) {
     return headers
   }
 
-  throw new Error('Mini App доступний лише в Telegram')
+  // The PWA is authenticated by its session cookie.
+  return headers
+}
+
+function checkResponse(response) {
+  if (response.status === 401) {
+    window.dispatchEvent(new Event('auth-required'))
+  }
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`)
+  }
 }
 
 export async function apiGet(url) {
@@ -24,9 +34,7 @@ export async function apiGet(url) {
     headers: getHeaders()
   })
 
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`)
-  }
+  checkResponse(response)
 
   return response.json()
 }
@@ -41,9 +49,19 @@ export async function apiPost(url, body) {
     body: JSON.stringify(body)
   })
 
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`)
-  }
+  checkResponse(response)
+
+  return response.json()
+}
+
+export async function apiDelete(url) {
+  const response = await fetch(url, {
+    method: 'DELETE',
+    cache: 'no-store',
+    headers: getHeaders()
+  })
+
+  checkResponse(response)
 
   return response.json()
 }

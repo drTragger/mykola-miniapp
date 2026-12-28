@@ -2,6 +2,7 @@ package config
 
 import (
 	"log"
+	"strings"
 	"sync"
 
 	"github.com/BurntSushi/toml"
@@ -21,7 +22,19 @@ type Config struct {
 		BaseURL  string `toml:"base_url"`
 		Username string `toml:"username"`
 		Password string `toml:"password"`
+		// ManagedCategories belong to Sonarr/Radarr, which report finished imports themselves.
+		ManagedCategories []string `toml:"managed_categories"`
 	} `toml:"qbittorrent"`
+
+	Auth struct {
+		// Origin is the exact public URL of the app; passkeys are bound to it.
+		Origin string `toml:"origin"`
+	} `toml:"auth"`
+
+	Push struct {
+		// Subject is the contact push services see: an e-mail address or https URL.
+		Subject string `toml:"subject"`
+	} `toml:"push"`
 
 	Debug struct {
 		AllowDevBypass bool `toml:"allow_dev_bypass"`
@@ -41,6 +54,15 @@ func Load() Config {
 
 		if cached.App.Addr == "" {
 			cached.App.Addr = ":8090"
+		}
+
+		cached.Auth.Origin = strings.TrimRight(cached.Auth.Origin, "/")
+		if cached.Auth.Origin == "" {
+			cached.Auth.Origin = "http://localhost:5173"
+		}
+
+		if cached.Push.Subject == "" {
+			cached.Push.Subject = "admin@example.com"
 		}
 
 		if cached.QBittorrent.BaseURL == "" {

@@ -1,5 +1,5 @@
 import { createApp } from 'vue';
-import App from './App.vue';
+import Root from './Root.vue';
 import PrimeVue from 'primevue/config';
 import Button from 'primevue/button';
 import Card from 'primevue/card';
@@ -21,7 +21,7 @@ import 'chart.js/auto';
 // Tailwind styles
 import './index.css';
 
-const app = createApp(App);
+const app = createApp(Root);
 
 // Configure PrimeVue. Enable ripple effect and apply the Aura theme preset. The
 // theme options can be customized; here we use default values with the CSS
@@ -46,3 +46,7 @@ app.component('Tag', Tag);
 app.component('Badge', Badge);
 
 app.mount('#app');
+
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  navigator.serviceWorker.register('/sw.js').catch(console.error);
+}

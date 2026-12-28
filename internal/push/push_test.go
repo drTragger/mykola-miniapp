@@ -1,0 +1,135 @@
+package push
+
+import (
+	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	webpush "github.com/SherClockHolmes/webpush-go"
+
+	"github.com/drTragger/mykola-miniapp/internal/qbittorrent"
+	"github.com/drTragger/mykola-miniapp/internal/store"
+)
+
+type fakeLister []qbittorrent.Torrent
+
+func (f fakeLister) ListTorrents() ([]qbittorrent.Torrent, error) { return f, nil }
+
+func TestDownloadNotifications(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "auth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	status := make(chan int, 10)
+	hits := make(chan struct{}, 10)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(<-status)
+		hits <- struct{}{}
+	}))
+	defer srv.Close()
+
+	svc, err := New(db, "admin@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.client = srv.Client()
+	svc.retries = []time.Duration{time.Millisecond}
+	again, err := New(db, "admin@example.com")
+	if err != nil || again.PublicKey() != svc.PublicKey() {
+		t.Fatal("VAPID key must survive restarts")
+	}
+
+	key, _ := ecdh.P256().GenerateKey(rand.Reader)
+	enc := base64.RawURLEncoding.EncodeToString
+	if err := svc.Subscribe(webpush.Subscription{Endpoint: srv.URL, Keys: webpush.Keys{
+		P256dh: enc(key.PublicKey().Bytes()), Auth: enc(make([]byte, 16)),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	expect := func(name string, want int, list fakeLister) {
+		t.Helper()
+		if err := svc.checkDownloads(context.Background(), list, []string{"films"}); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < want; i++ {
+			select {
+			case <-hits:
+			case <-time.After(3 * time.Second):
+				t.Fatalf("%s: missing push %d", name, i+1)
+			}
+		}
+		select {
+		case <-hits:
+			t.Fatalf("%s: unexpected push", name)
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+
+	now := time.Now().Unix()
+	old := qbittorrent.Torrent{Hash: "a", Progress: 1, CompletedOn: now - 60}
+	active := qbittorrent.Torrent{Hash: "b", Progress: 0.5, CompletedOn: -1}
+	done := qbittorrent.Torrent{Hash: "b", Progress: 1, CompletedOn: now}
+	stale := qbittorrent.Torrent{Hash: "c", Progress: 1, CompletedOn: now - 3*86400}
+
+	expect("first run", 0, fakeLister{old, active})
+	status <- 500 // temporary failure is retried
+	status <- 201
+	expect("finished", 2, fakeLister{old, done})
+	expect("repeat", 0, fakeLister{old, done})
+	expect("empty list", 0, nil)
+	expect("back after empty list", 0, fakeLister{old, done, stale})
+
+	expect("managed by radarr", 0, fakeLister{{Hash: "e", Progress: 1, CompletedOn: now, Category: "films"}})
+
+	status <- 201
+	if err := svc.BroadcastWait(context.Background(), Message{Title: "ups"}, 3*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-hits:
+	default:
+		t.Fatal("BroadcastWait returned before delivery")
+	}
+	start := time.Now() // the push service hangs: the caller must still get control back
+	_ = svc.BroadcastWait(context.Background(), Message{Title: "ups"}, 50*time.Millisecond)
+	if time.Since(start) > time.Second {
+		t.Fatal("BroadcastWait ignored its timeout")
+	}
+	status <- 201
+	<-hits
+
+	status <- 410
+	expect("gone", 1, fakeLister{{Hash: "d", Progress: 1, CompletedOn: now}})
+	time.Sleep(50 * time.Millisecond)
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM push_subscriptions`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("expired subscription kept: %d %v", n, err)
+	}
+
+	// Two announced downloads and two direct messages, recorded once each regardless of retries.
+	items, err := svc.Notifications()
+	if err != nil || len(items) != 4 || items[0].ID < items[1].ID {
+		t.Fatalf("inbox: %v %v", items, err)
+	}
+	if err := svc.ClearNotifications(items[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := svc.Notifications(); len(left) != 1 || left[0].ID != items[0].ID {
+		t.Fatalf("clear must keep newer entries: %v", left)
+	}
+	if err := svc.DeleteNotification(items[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := svc.Notifications(); len(left) != 0 {
+		t.Fatalf("delete: %v", left)
+	}
+}

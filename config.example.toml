@@ -4,6 +4,14 @@ addr = ":8090"
 [debug]
 allow_dev_bypass = false
 
+[auth]
+# Exact public URL of the app. Passkeys (Face ID) are bound to it.
+origin = "https://app.example.com"
+
+[push]
+# Contact sent to push services: e-mail or https URL.
+subject = "admin@example.com"
+
 [telegram]
 token = "YOUR_TELEGRAM_BOT_TOKEN"
 admin_ids = [123456789]
@@ -12,3 +20,5 @@ admin_ids = [123456789]
 base_url = "http://127.0.0.1:8080"
 username = "username"
 password = "password"
+# Categories used by Sonarr/Radarr: they announce finished imports themselves.
+managed_categories = ["serials", "films", "imported"]

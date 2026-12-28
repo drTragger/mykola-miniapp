@@ -2,10 +2,13 @@
 import { computed, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import AppHeader from './components/AppHeader.vue'
 import DeviceHero from './components/DeviceHero.vue'
+import DeviceSettings from './components/DeviceSettings.vue'
 import BottomNav from './components/BottomNav.vue'
 import OverviewView from './views/OverviewView.vue'
 import UpsView from './views/UpsView.vue'
 import QBittorrentView from './views/QBittorrentView.vue'
+import NotificationsView from './views/NotificationsView.vue'
+import { useNotifications } from './composables/useNotifications'
 import ProcessesView from './views/ProcessesView.vue'
 import SystemDetailsView from './views/SystemDetailsView.vue'
 import { fetchMetrics } from './api/metrics'
@@ -20,26 +23,17 @@ import mykolaImage from './assets/mykola-1.png'
 
 const tg = window.Telegram?.WebApp
 
-const isDev = import.meta.env.DEV
+const isTelegramApp = Boolean(tg?.initData)
 
-const isTelegramApp = computed(() => {
-  return Boolean(tg && tg.initData && tg.initData.length > 0)
-})
-
-const allowStandaloneDebug = computed(() => {
-  return isDev
-})
-
-const canRenderApp = computed(() => {
-  return isTelegramApp.value || allowStandaloneDebug.value
-})
-
-if (isTelegramApp.value) {
+if (isTelegramApp) {
   tg.ready()
   tg.expand()
 }
 
+const TABS = ['overview', 'ups', 'qbittorrent', 'processes', 'system', 'notifications']
+
 const activeTab = ref('overview')
+const notifications = useNotifications(computed(() => activeTab.value === 'notifications'))
 const status = ref('Завантаження...')
 const lastUpdated = ref('—')
 
@@ -270,10 +264,6 @@ async function refreshAllData() {
 }
 
 watch(activeTab, async (tab) => {
-  if (!canRenderApp.value) {
-    return
-  }
-
   if (tab === 'ups') {
     await Promise.all([
       loadUps(),
@@ -291,11 +281,22 @@ watch(activeTab, async (tab) => {
   }
 })
 
+// Opened from a notification: "/?tab=..." on a cold start, a message when already open.
+function openTab(url) {
+  const tab = new URL(url, location.origin).searchParams.get('tab')
+  if (TABS.includes(tab)) activeTab.value = tab
+}
+
+function onWorkerMessage(event) {
+  if (event.data?.type === 'open') openTab(event.data.url)
+}
+
 onMounted(() => {
-  if (!canRenderApp.value) {
-    status.value = 'Недоступно поза Telegram'
-    return
+  openTab(location.href)
+  if (new URLSearchParams(location.search).has('tab')) {
+    history.replaceState(null, '', '/' + location.hash)
   }
+  navigator.serviceWorker?.addEventListener('message', onWorkerMessage)
 
   const topInset = tg?.contentSafeAreaInset?.top
     ?? tg?.safeAreaInset?.top
@@ -320,6 +321,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  navigator.serviceWorker?.removeEventListener('message', onWorkerMessage)
+
   if (metricsIntervalId.value) {
     clearInterval(metricsIntervalId.value)
   }
@@ -339,32 +342,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div
-    v-if="!canRenderApp"
-    class="min-h-screen flex items-center justify-center px-4"
-  >
-    <div class="max-w-md w-full bg-panel rounded-3xl border border-white/10 shadow-custom p-6 text-center">
-      <div
-        class="w-16 h-16 mx-auto rounded-2xl bg-primary/15 border border-primary/20 flex items-center justify-center text-2xl mb-4"
-      >
-        📱
-      </div>
-
-      <div class="text-xl font-semibold text-white mb-2">
-        Доступ лише через Telegram
-      </div>
-
-      <div class="text-sm text-white/60 leading-relaxed">
-        Цей застосунок працює тільки всередині Telegram Mini App.
-        Відкрий його через свого бота або через головний застосунок у Telegram.
-      </div>
-    </div>
-  </div>
-
-  <div
-    v-else
     class="app-shell max-w-[920px] mx-auto px-4 pb-32 space-y-4"
   >
-    <AppHeader :subtitle-lines="subtitleLines" :status="status" />
+    <AppHeader
+      :subtitle-lines="subtitleLines"
+      :unread="notifications.unread.value"
+      @open-notifications="activeTab = 'notifications'"
+    />
 
     <DeviceHero
       :title="heroTitle"
@@ -426,6 +410,17 @@ onBeforeUnmount(() => {
     :system-data="systemData"
   />
 </KeepAlive>
+
+    <NotificationsView
+      v-if="activeTab === 'notifications'"
+      :items="notifications.items.value"
+      :loaded="notifications.loaded.value"
+      :error="notifications.error.value"
+      @remove="notifications.remove"
+      @clear="notifications.clear"
+    />
+
+    <DeviceSettings v-if="!isTelegramApp && activeTab === 'system'" />
 
     <BottomNav v-model="activeTab" />
   </div>
