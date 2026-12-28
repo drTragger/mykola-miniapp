@@ -8,13 +8,13 @@ UUID="5229dbaf-2b52-46bb-a903-f0a7a02306d7"
 DEV="/dev/disk/by-uuid/$UUID"
 SERVICES=(jellyfin qbittorrent sonarr radarr bazarr)
 FAILS_NEEDED="${FAILS_NEEDED:-2}"
-STATE="/run/mykola-datawatch.fails"
+STATE="/run/mykola-data-mount-watch.fails"
 DRY_RUN="${DRY_RUN:-0}"
 
-exec 9>/run/mykola-datawatch.lock
+exec 9>/run/mykola-data-mount-watch.lock
 flock -n 9 || exit 0
 
-log() { echo "[datawatch] $*"; }
+log() { echo "[data-mount-watch] $*"; }
 
 run() {
   if [ "$DRY_RUN" = "1" ]; then log "DRY-RUN: $*"; return 0; fi

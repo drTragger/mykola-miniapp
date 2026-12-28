@@ -4,4 +4,4 @@ After=local-fs.target network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/mykola-datawatch.sh
+ExecStart=/usr/local/sbin/mykola-data-mount-watch

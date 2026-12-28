@@ -9,7 +9,7 @@ Conflicts=poweroff.target
 [Service]
 Type=oneshot
 ExecStart=/bin/true
-ExecStop=/usr/local/bin/mykola-ups-powercut.sh
+ExecStop=/usr/local/sbin/mykola-ups-powercut
 RemainAfterExit=yes
 TimeoutStopSec=15
 

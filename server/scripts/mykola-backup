@@ -17,13 +17,12 @@ KEEP_DAILY, KEEP_WEEKLY = 7, 4
 
 PATHS = """
 etc usr/local/bin usr/local/sbin var/spool/cron boot/firmware/config.txt boot/firmware/cmdline.txt
-opt/jellyseerr opt/homarr opt/mykola-hub opt/pihole
+opt/jellyseerr opt/homarr opt/pihole
 var/lib/docker/volumes/homarr_homarr-config
 var/lib/sonarr var/lib/radarr var/lib/prowlarr var/lib/bazarr var/lib/jellyfin
 home/qbittorrent
-home/mykola/mykola-miniapp home/mykola/mykola-oled home/mykola/jarvis-quest-data
+home/mykola/mykola-miniapp home/mykola/mykola-oled
 home/mykola/.cloudflared home/mykola/.ssh home/mykola/.gitconfig home/mykola/.bashrc
-home/mykola/Modelfile-chat home/mykola/Modelfile-tech home/mykola/map_episodes.py
 """.split()
 
 # Matched against whole path components of "a/b/c" (shell wildcards allowed).

@@ -3,4 +3,4 @@ Description=CPU temperature guard
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/mykola-tempwatch.sh
+ExecStart=/usr/local/sbin/mykola-tempwatch

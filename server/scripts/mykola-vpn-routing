@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Send the traffic of the download apps through the VPN, local networks excepted.
+# usage: mykola-vpn-routing up|down
+set -euo pipefail
+
+DEV=wg0
+TABLE=vpn
+USERS="qbittorrent prowlarr radarr sonarr"
+LOCAL_NETS="192.168.110.0/24 172.16.0.0/12"   # home network and Docker
+
+down() {
+  while ip rule del table "$TABLE" 2>/dev/null; do :; done
+  while ip rule del pref 100 2>/dev/null; do :; done
+  ip route flush table "$TABLE" 2>/dev/null || true
+}
+
+up() {
+  local net user uid
+  down
+  ip route add default dev "$DEV" table "$TABLE"
+  for net in $LOCAL_NETS; do ip rule add pref 100 to "$net" lookup main; done
+  for user in $USERS; do
+    uid=$(id -u "$user")
+    ip rule add pref 200 uidrange "$uid-$uid" lookup "$TABLE"
+  done
+}
+
+case "${1:-}" in
+  up | down) "$1" ;;
+  *) echo "usage: $0 up|down" >&2; exit 2 ;;
+esac

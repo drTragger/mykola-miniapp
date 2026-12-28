@@ -3,7 +3,7 @@ Description=Publish disk temperature and VPN state for the Mykola web app
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/mykola-hoststats.sh
+ExecStart=/usr/local/sbin/mykola-hoststats
 Group=mykola
 RuntimeDirectory=mykola-hoststats
 RuntimeDirectoryMode=0750

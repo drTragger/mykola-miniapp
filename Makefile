@@ -68,18 +68,17 @@ clean:
 	rm -rf internal/web/dist
 
 server-check:
-	for f in server/scripts/*.sh; do bash -n $$f || exit 1; done
+	for f in $$(grep -lE '^#!.*bash' server/scripts/*); do bash -n $$f || exit 1; done
 	python3 -c "import ast; ast.parse(open('server/scripts/mykola-backup').read())"
-	python3 -B server/tests/test_diskwatch.py
+	for t in server/tests/test_*.py; do python3 -B $$t || exit 1; done
 
 server-install: server-check
-	sudo install -o root -g root -m 755 server/scripts/*.sh /usr/local/bin/
-	sudo install -o root -g root -m 700 server/scripts/mykola-backup server/scripts/mykola-diskwatch /usr/local/sbin/
+	sudo install -o root -g root -m 755 server/scripts/* /usr/local/sbin/
 	sudo install -o root -g root -m 644 server/polkit/*.rules /etc/polkit-1/rules.d/
 	sudo install -o root -g root -m 644 server/udev/*.rules /etc/udev/rules.d/
 	sudo udevadm control --reload
 	sudo udevadm trigger --action=change --subsystem-match=scsi_disk
 	sudo install -o root -g root -m 644 server/systemd/* /etc/systemd/system/
 	sudo systemctl daemon-reload
-	sudo systemctl enable --now mykola-hoststats.timer mykola-diskwatch.timer mykola-diskscan.timer
+	sudo systemctl enable --now mykola-hoststats.timer mykola-disk-health.timer mykola-disk-scan.timer mykola-vpn-port.timer mykola-vpn-routing
 	sudo systemctl restart mykola-upswatch

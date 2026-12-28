@@ -1,0 +1,15 @@
+[Unit]
+Description=Route the download apps through the VPN
+After=wg-quick@wg0.service systemd-networkd.service
+Requires=wg-quick@wg0.service
+# networkd drops foreign rules when it restarts, so start again with it.
+PartOf=systemd-networkd.service wg-quick@wg0.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/mykola-vpn-routing up
+ExecStop=/usr/local/sbin/mykola-vpn-routing down
+
+[Install]
+WantedBy=multi-user.target

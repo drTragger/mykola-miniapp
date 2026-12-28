@@ -4,8 +4,8 @@ After=local-fs.target mykola-miniapp.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/mykola-diskwatch
-StateDirectory=mykola-diskwatch
+ExecStart=/usr/local/sbin/mykola-disk-health
+StateDirectory=mykola-disk-health
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

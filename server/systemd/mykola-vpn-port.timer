@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the VPN port every minute
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=45
+AccuracySec=5
+
+[Install]
+WantedBy=timers.target

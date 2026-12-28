@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/mykola-upswatch.sh
+ExecStart=/usr/local/sbin/mykola-upswatch
 Restart=always
 RestartSec=5
 User=root

@@ -4,7 +4,7 @@ RequiresMountsFor=/data
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/mykola-diskwatch scan
+ExecStart=/usr/local/sbin/mykola-disk-health scan
 Nice=19
 # Leaves most of the disk for Jellyfin and qBittorrent.
 IOReadBandwidthMax=/data 120M

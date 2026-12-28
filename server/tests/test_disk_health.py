@@ -1,4 +1,4 @@
-"""Runs mykola-diskwatch against fake SMART reports and a fake web app."""
+"""Runs mykola-disk-health against fake SMART reports and a fake web app."""
 
 import contextlib
 import http.server
@@ -11,10 +11,10 @@ import unittest
 import urllib.parse
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "mykola-diskwatch"
-loader = importlib.machinery.SourceFileLoader("diskwatch", str(SCRIPT))
-diskwatch = importlib.util.module_from_spec(importlib.util.spec_from_loader("diskwatch", loader))
-loader.exec_module(diskwatch)
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "mykola-disk-health"
+loader = importlib.machinery.SourceFileLoader("disk_health", str(SCRIPT))
+disk_health = importlib.util.module_from_spec(importlib.util.spec_from_loader("disk_health", loader))
+loader.exec_module(disk_health)
 
 
 def sata(reallocated=339, uncorrectable=327, passed=True):
@@ -53,19 +53,19 @@ class DiskwatchTest(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
         (self.folder / "header").write_text("Authorization: Bearer t\n")
-        diskwatch.STATE = self.folder / "state" / "state.json"
-        diskwatch.HEADER_FILE = self.folder / "header"
-        diskwatch.HOOK_URL = f"http://127.0.0.1:{server.server_port}/"
+        disk_health.STATE = self.folder / "state" / "state.json"
+        disk_health.HEADER_FILE = self.folder / "header"
+        disk_health.HOOK_URL = f"http://127.0.0.1:{server.server_port}/"
 
     def check(self, data):
         def read(mountpoint):
             if data is None and mountpoint == "/data":
                 raise RuntimeError("no disk")
-            return diskwatch.parse(data if mountpoint == "/data" else NVME)
+            return disk_health.parse(data if mountpoint == "/data" else NVME)
 
-        diskwatch.read_counters = read
+        disk_health.read_counters = read
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            diskwatch.check()
+            disk_health.check()
 
     def test_reports_growth_once(self):
         self.check(sata())
@@ -94,7 +94,7 @@ class DiskwatchTest(unittest.TestCase):
 
     def test_unreadable_disk(self):
         self.check(sata())
-        for _ in range(diskwatch.FAILED_RUNS_LIMIT + 3):
+        for _ in range(disk_health.FAILED_RUNS_LIMIT + 3):
             self.check(None)
         self.assertEqual(len(self.messages), 1)
         self.check(sata(reallocated=340))  # the old numbers were kept
@@ -106,24 +106,24 @@ class DiskwatchTest(unittest.TestCase):
         (films / "a.mkv").write_bytes(b"x" * 1000)
         (films / "link.mkv").hardlink_to(films / "a.mkv")
         (films / "b.mkv").write_bytes(b"y")
-        diskwatch.DATA = str(films)
+        disk_health.DATA = str(films)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            diskwatch.scan()
+            disk_health.scan()
         self.assertIn("read 2 files, 1001 bytes, damaged 0", output.getvalue())
         self.assertTrue(self.messages[0].startswith("✅ *Диск /data перевірено*"))
 
-        original = diskwatch.read_file
+        original = disk_health.read_file
 
         def broken(path):
             if path.endswith("b.mkv"):
                 raise OSError(5, "Input/output error")
             return original(path)
 
-        diskwatch.read_file = broken
-        self.addCleanup(setattr, diskwatch, "read_file", original)
+        disk_health.read_file = broken
+        self.addCleanup(setattr, disk_health, "read_file", original)
         with contextlib.redirect_stdout(io.StringIO()):
-            diskwatch.scan()
+            disk_health.scan()
         self.assertEqual(self.messages[1], "⛔ *Диск /data: пошкоджені файли*: 1\nb.mkv")
 
 

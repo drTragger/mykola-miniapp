@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Watches the SMART counters of both disks and sends a push when they get worse.
 
-  mykola-diskwatch        compare with the last run (hourly, from the timer)
-  mykola-diskwatch scan   read every file on /data to find damaged ones; takes hours
+  mykola-disk-health        compare with the last run (hourly, from the timer)
+  mykola-disk-health scan   read every file on /data to find damaged ones; takes hours
 """
 
 import json
@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-STATE = Path(os.environ.get("STATE_FILE", "/var/lib/mykola-diskwatch/state.json"))
+STATE = Path(os.environ.get("STATE_FILE", "/var/lib/mykola-disk-health/state.json"))
 HOOK_URL = os.environ.get("PWA_HOOK_URL", "http://127.0.0.1:8090/api/hooks/system")
 HEADER_FILE = Path(os.environ.get("PWA_HEADER_FILE", "/etc/mykola-pwa.header"))
 DATA = os.environ.get("DATA_DIR", "/data")

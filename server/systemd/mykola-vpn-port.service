@@ -1,0 +1,10 @@
+[Unit]
+Description=Keep the VPN port open and set it in qBittorrent
+After=wg-quick@wg0.service qbittorrent.service
+Requires=wg-quick@wg0.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mykola-vpn-port
+# Runs every minute: keep routine messages out of the journal.
+LogLevelMax=notice
