@@ -9,6 +9,8 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/drTragger/mykola-miniapp/internal/push"
 )
@@ -142,7 +144,7 @@ func textMessage(source, text string) push.Message {
 	msg := push.Message{Title: "Mykola", Body: text, Source: source, Level: push.LevelInfo}
 	if parts := strings.SplitN(text, "*", 3); len(parts) == 3 {
 		msg.Title = parts[0] + parts[1]
-		msg.Body = strings.TrimLeft(strings.ReplaceAll(parts[2], "*", ""), ":. ")
+		msg.Body = sentence(strings.ReplaceAll(parts[2], "*", ""))
 	}
 
 	// The scripts mark severity with the leading emoji.
@@ -165,6 +167,17 @@ func textMessage(source, text string) push.Message {
 		}
 	}
 	return msg
+}
+
+// sentence turns the rest of a line that began with the title into text of its own:
+// no leading punctuation, a capital first letter.
+func sentence(s string) string {
+	s = strings.TrimLeft(s, ":.,;—– ")
+	first, size := utf8.DecodeRuneInString(s)
+	if size == 0 {
+		return s
+	}
+	return string(unicode.ToUpper(first)) + s[size:]
 }
 
 // hookAuth accepts the token as a Bearer header or, for apps that cannot set

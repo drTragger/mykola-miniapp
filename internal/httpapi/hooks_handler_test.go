@@ -71,7 +71,10 @@ func TestTextHook(t *testing.T) {
 		"🔋 *Перехід на батарею*: 98% • 5 год":                     {Title: "🔋 Перехід на батарею", Body: "98% • 5 год"},
 		"⚠️ *UPS не відповідає по I2C*. Можливо завис контролер.": {Title: "⚠️ UPS не відповідає по I2C", Body: "Можливо завис контролер."},
 		"plain": {Title: "Mykola", Body: "plain"},
-		"🚨 *mykola-1*: температура CPU: *85°C*": {Title: "🚨 mykola-1", Body: "температура CPU: 85°C"},
+		"🚨 *mykola-1*: температура CPU: *85°C*":        {Title: "🚨 mykola-1", Body: "Температура CPU: 85°C"},
+		"✅ *Диск /data відновлено*, сервіси запущено.": {Title: "✅ Диск /data відновлено", Body: "Сервіси запущено."},
+		"⚠️ *Диск /data відпав* — відновлюю.":          {Title: "⚠️ Диск /data відпав", Body: "Відновлюю."},
+		"✅ *Готово*": {Title: "✅ Готово"},
 	} {
 		for auth, code := range map[string]int{"Bearer secret": 200, "": 401} {
 			got = push.Message{}
