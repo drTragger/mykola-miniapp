@@ -7,7 +7,7 @@
 | `mykola-upswatch` | Стежить за UPS, вимикає Raspberry Pi при критичному заряді |
 | `mykola-ups-powercut` | Знеструмлює UPS після вимкнення, якщо це замовив `upswatch` |
 | `mykola-tempwatch` | Попереджає про перегрів, вимикає Raspberry Pi від 85 °C |
-| `mykola-data-mount-watch` | Повертає диск `/data`, якщо він відпав від USB |
+| `mykola-data-mount-watch` | Повертає диск `/data`, якщо він відпав від USB. Якщо диск завис або від'єднаний, один раз просить перепідключити його й чекає |
 | `mykola-hoststats` | Щохвилини читає температуру `/data` і стан VPN для miniapp, яка працює без прав root |
 | `mykola-disk-health` | Щогодини порівнює показники SMART обох дисків і повідомляє, якщо помилок побільшало |
 | `mykola-vpn-port` | Щохвилини подовжує порт Proton VPN і ставить той самий порт у qBittorrent |
