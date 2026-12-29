@@ -1,0 +1,9 @@
+[Unit]
+Description=Remind about the USB stick backup once a month
+
+[Timer]
+OnCalendar=*-*-01 12:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -12,7 +12,7 @@
 | `mykola-disk-health` | Щогодини порівнює показники SMART обох дисків і повідомляє, якщо помилок побільшало |
 | `mykola-vpn-port` | Щохвилини подовжує порт Proton VPN і ставить той самий порт у qBittorrent |
 | `mykola-vpn-routing` | Спрямовує qBittorrent, Prowlarr, Radarr і Sonarr через VPN |
-| `mykola-backup` | Щоночі робить бекап на `/data`. Коли вставити флешку, копіює на неї останній бекап і надсилає сповіщення, що її можна виймати |
+| `mykola-backup` | Щоночі робить бекап на `/data`. Коли вставити флешку, копіює на неї останній бекап і надсилає сповіщення, що її можна виймати. Першого числа щомісяця о 12:00 нагадує вставити флешку |
 
 UUID дисків у `mykola-data-mount-watch` і `mykola-backup` прив'язані до конкретного сервера.
 
@@ -22,7 +22,7 @@ UUID дисків у `mykola-data-mount-watch` і `mykola-backup` прив'яз�
 make server-install
 ```
 
-Команда оновлює скрипти, служби systemd (разом із `mykola-miniapp.service`) і правило polkit, вмикає `mykola-hoststats.timer`, `mykola-disk-health.timer`, `mykola-disk-scan.timer`, `mykola-vpn-port.timer` і `mykola-vpn-routing` та перезапускає `mykola-upswatch`. Файлів нижче вона не чіпає. Зміни у службі miniapp почнуть діяти після `make restart`.
+Команда оновлює скрипти, служби systemd (разом із `mykola-miniapp.service`) і правило polkit, вмикає `mykola-hoststats.timer`, `mykola-disk-health.timer`, `mykola-disk-scan.timer`, `mykola-backup-reminder.timer`, `mykola-vpn-port.timer` і `mykola-vpn-routing` та перезапускає `mykola-upswatch`. Файлів нижче вона не чіпає. Зміни у службі miniapp почнуть діяти після `make restart`.
 
 Правило `polkit/50-mykola-power.rules` дозволяє користувачу `mykola` вимикати й перезавантажувати сервер без sudo. Служба miniapp пише лише у `storage/` і не може використати sudo.
 
@@ -56,5 +56,5 @@ sudo systemctl start --no-block mykola-disk-scan
 На новому сервері після встановлення увімкни служби:
 
 ```bash
-sudo systemctl enable --now mykola-upswatch mykola-ups-powercut mykola-tempwatch.timer mykola-data-mount-watch.timer mykola-hoststats.timer mykola-disk-health.timer mykola-disk-scan.timer mykola-vpn-port.timer mykola-vpn-routing mykola-backup.timer cloudflared mykola-miniapp
+sudo systemctl enable --now mykola-upswatch mykola-ups-powercut mykola-tempwatch.timer mykola-data-mount-watch.timer mykola-hoststats.timer mykola-disk-health.timer mykola-disk-scan.timer mykola-backup-reminder.timer mykola-vpn-port.timer mykola-vpn-routing mykola-backup.timer cloudflared mykola-miniapp
 ```

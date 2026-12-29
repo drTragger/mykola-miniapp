@@ -3,6 +3,7 @@
 
   mykola-backup        nightly: archive on /data, plus a copy on the stick if it is plugged in
   mykola-backup usb    copy the newest archive to the stick; udev starts it when the stick appears
+  mykola-backup remind monthly: push a reminder to plug the stick in
 
 /data gets a plain root-only archive, the stick a GPG-encrypted copy of it.
 Only the listed paths are copied: the backup can never include itself.
@@ -18,6 +19,7 @@ PASS_FILE = "/etc/mykola-backup.pass"
 HOOK_URL = os.environ.get("PWA_HOOK_URL", "http://127.0.0.1:8090/api/hooks/system")
 HOOK_HEADER = "/etc/mykola-pwa.header"
 LOCK_FILE = "/run/mykola-backup.lock"
+USB_STAMP = "/var/lib/mykola-backup/usb-copied"  # its mtime is the time of the last stick copy
 KEEP_DAILY, KEEP_WEEKLY = 7, 4
 
 PATHS = """
@@ -219,6 +221,9 @@ def copy_to_usb(archive):
                 raise RuntimeError("копія на флешці не збігається з оригіналом")
         os.rename(target + ".partial", target)
         prune(folder)
+        os.makedirs(os.path.dirname(USB_STAMP), exist_ok=True)
+        with open(USB_STAMP, "w"):
+            pass
         log(f"{target}: verified")
     finally:
         run("sync")
@@ -256,6 +261,14 @@ def usb_copy():
     return 0
 
 
+def remind():
+    body = "встав флешку в сервер, копія запишеться сама"
+    if os.path.exists(USB_STAMP):
+        body += f". Остання копія: {datetime.date.fromtimestamp(os.path.getmtime(USB_STAMP)):%d.%m.%Y}"
+    notify("Час оновити копію на флешці", body, "💾")
+    return 0
+
+
 def nightly():
     if not data_mounted():
         raise RuntimeError("диск /data не змонтовано")
@@ -285,9 +298,11 @@ def nightly():
 
 
 def main(args):
-    if args not in ([], ["usb"]):
-        print("usage: mykola-backup [usb]", file=sys.stderr)
+    if args not in ([], ["usb"], ["remind"]):
+        print("usage: mykola-backup [usb|remind]", file=sys.stderr)
         return 2
+    if args == ["remind"]:
+        return remind()
     os.umask(0o077)
     with open(LOCK_FILE, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

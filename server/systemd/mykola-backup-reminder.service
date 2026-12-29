@@ -1,0 +1,7 @@
+[Unit]
+Description=Remind to plug in the USB stick for a Mykola backup copy
+After=mykola-miniapp.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/mykola-backup remind
